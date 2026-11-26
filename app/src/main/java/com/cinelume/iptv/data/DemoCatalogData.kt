@@ -47,6 +47,7 @@ object DemoCatalogData {
             mediaType = MediaType.MOVIE,
             posterRes = R.drawable.img_hero_horizontes,
             backdropRes = R.drawable.img_hero_horizontes,
+            previewUrl = AuthorizedDemoStreams.TEARS_OF_STEEL,
             artPalette = ArtPalette(
                 primary = Color(0xFF0E223D),
                 secondary = Color(0xFF09111F),
@@ -101,6 +102,7 @@ object DemoCatalogData {
             mediaType = MediaType.MOVIE,
             posterRes = R.drawable.img_poster_noite_ouro,
             backdropRes = R.drawable.img_poster_noite_ouro,
+            previewUrl = AuthorizedDemoStreams.SINTEL,
             artPalette = ArtPalette(
                 primary = Color(0xFF1D1A2B),
                 secondary = Color(0xFF0A0D16),
@@ -145,6 +147,7 @@ object DemoCatalogData {
             mediaType = MediaType.MOVIE,
             posterRes = R.drawable.img_poster_ecos_mar,
             backdropRes = R.drawable.img_poster_ecos_mar,
+            previewUrl = AuthorizedDemoStreams.BIG_BUCK_BUNNY,
             artPalette = ArtPalette(
                 primary = Color(0xFF07293B),
                 secondary = Color(0xFF04101A),
@@ -212,6 +215,7 @@ object DemoCatalogData {
             maturityRating = "10+",
             genres = listOf("Aventura", "Ação"),
             mediaType = MediaType.MOVIE,
+            previewUrl = AuthorizedDemoStreams.FOR_BIGGER_BLAZES,
             artPalette = ArtPalette(
                 primary = Color(0xFF3D220D),
                 secondary = Color(0xFF140B06),
@@ -283,6 +287,7 @@ object DemoCatalogData {
             mediaType = MediaType.SERIES,
             posterRes = R.drawable.img_poster_cronicas_sul,
             backdropRes = R.drawable.img_poster_cronicas_sul,
+            previewUrl = AuthorizedDemoStreams.FOR_BIGGER_ESCAPES,
             artPalette = ArtPalette(
                 primary = Color(0xFF0E2F34),
                 secondary = Color(0xFF071317),
@@ -373,6 +378,7 @@ object DemoCatalogData {
             maturityRating = "14+",
             genres = listOf("Suspense", "Tecnologia"),
             mediaType = MediaType.SERIES,
+            previewUrl = AuthorizedDemoStreams.ELEPHANTS_DREAM,
             artPalette = ArtPalette(
                 primary = Color(0xFF0C2A3E),
                 secondary = Color(0xFF070E18),

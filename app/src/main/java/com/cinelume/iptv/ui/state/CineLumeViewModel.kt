@@ -52,6 +52,7 @@ data class CineLumeUiState(
     val lastFocusAnchor: FocusAnchor? = null,
     val focusRestoreToken: Int = 0,
     val postersOnlyMode: Boolean = false,
+    val heroVideoPreviewEnabled: Boolean = false,
     val sectionPreferences: List<SectionPreference> = emptyList(),
     val searchQuery: String = "",
     val mobileFilter: MobileCatalogFilter = MobileCatalogFilter.ALL,
@@ -239,6 +240,7 @@ class CineLumeViewModel(
             lastFocusAnchor = defaultAnchor,
             focusRestoreToken = transient.focusRestoreToken,
             postersOnlyMode = prefs.postersOnlyMode,
+            heroVideoPreviewEnabled = prefs.heroVideoPreviewEnabled,
             sectionPreferences = prefs.sections,
             searchQuery = transient.searchQuery,
             mobileFilter = transient.mobileFilter,
@@ -610,6 +612,12 @@ class CineLumeViewModel(
     fun setPostersOnlyMode(enabled: Boolean) {
         viewModelScope.launch {
             displayPreferencesRepository.setPostersOnlyMode(enabled)
+        }
+    }
+
+    fun setHeroVideoPreviewEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            displayPreferencesRepository.setHeroVideoPreviewEnabled(enabled)
         }
     }
 

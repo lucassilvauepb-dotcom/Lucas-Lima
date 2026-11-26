@@ -15,7 +15,7 @@ import androidx.room.RoomDatabase
         WatchHistoryEntity::class,
         EpgProgramEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class CineLumeDatabase : RoomDatabase() {

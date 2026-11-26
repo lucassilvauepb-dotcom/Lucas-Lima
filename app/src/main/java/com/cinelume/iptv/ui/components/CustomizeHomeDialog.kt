@@ -67,8 +67,10 @@ import com.cinelume.iptv.ui.theme.TextSecondary
 @Composable
 fun CustomizeHomeDialog(
     postersOnlyMode: Boolean,
+    heroVideoPreviewEnabled: Boolean = false,
     sectionPreferences: List<SectionPreference>,
     onTogglePostersOnly: (Boolean) -> Unit,
+    onToggleHeroVideoPreview: (Boolean) -> Unit = {},
     onToggleSectionVisibility: (CatalogSectionId) -> Unit,
     onMoveSection: (CatalogSectionId, Int) -> Unit,
     onResetDefaults: () -> Unit,
@@ -86,7 +88,7 @@ fun CustomizeHomeDialog(
     ) {
         Surface(
             modifier = Modifier
-                .padding(20.dp)
+                .padding(16.dp)
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
                 .testTag("customize_home_dialog"),
@@ -95,7 +97,7 @@ fun CustomizeHomeDialog(
             border = BorderStroke(1.dp, CinemaOutline)
         ) {
             Column(
-                modifier = Modifier.padding(22.dp)
+                modifier = Modifier.padding(20.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -175,12 +177,58 @@ fun CustomizeHomeDialog(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Hero video preview toggle row (off by default)
+                var heroPreviewFocused by remember { mutableStateOf(false) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CinemaSurfaceElevated)
+                        .border(
+                            width = if (heroPreviewFocused) 2.dp else 1.dp,
+                            color = if (heroPreviewFocused) LumeAmber else CinemaOutline,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = stringResource(R.string.customize_hero_preview_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = stringResource(R.string.customize_hero_preview_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = heroVideoPreviewEnabled,
+                        onCheckedChange = onToggleHeroVideoPreview,
+                        modifier = Modifier
+                            .onFocusChanged { heroPreviewFocused = it.isFocused }
+                            .testTag("customize_hero_preview_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = OnLumeAmber,
+                            checkedTrackColor = LumeAmber,
+                            uncheckedThumbColor = TextSecondary,
+                            uncheckedTrackColor = ObsidianBase
+                        )
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
 
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 320.dp),
+                        .weight(1f, fill = false)
+                        .heightIn(max = 260.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     itemsIndexed(

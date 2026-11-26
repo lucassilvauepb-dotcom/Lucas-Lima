@@ -76,6 +76,7 @@ data class MediaItem(
     @DrawableRes val backdropRes: Int? = null,
     val posterUrl: String? = null,
     val backdropUrl: String? = null,
+    val previewUrl: String? = null,
     val artPalette: ArtPalette,
     val variants: List<MediaVariant> = emptyList(),
     val seasons: List<Season> = emptyList(),

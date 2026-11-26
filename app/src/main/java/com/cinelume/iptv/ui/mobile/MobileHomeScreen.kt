@@ -1,5 +1,7 @@
 package com.cinelume.iptv.ui.mobile
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,13 +69,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.cinelume.iptv.R
 import com.cinelume.iptv.domain.model.CatalogSection
 import com.cinelume.iptv.domain.model.CatalogSectionId
@@ -82,6 +87,8 @@ import com.cinelume.iptv.domain.model.MediaType
 import com.cinelume.iptv.domain.model.MobileCatalogFilter
 import com.cinelume.iptv.domain.model.SourceType
 import com.cinelume.iptv.domain.model.SyncBannerState
+import com.cinelume.iptv.player.HeroPreviewUiSnapshot
+import com.cinelume.iptv.player.HeroPreviewVideoSurface
 import com.cinelume.iptv.ui.components.CineLumeArtworkSurface
 import com.cinelume.iptv.ui.components.CineLumeBrandMark
 import com.cinelume.iptv.ui.components.LiveBadge
@@ -95,8 +102,6 @@ import com.cinelume.iptv.ui.theme.LumeAmber
 import com.cinelume.iptv.ui.theme.LumeTeal
 import com.cinelume.iptv.ui.theme.ObsidianBase
 import com.cinelume.iptv.ui.theme.OnLumeAmber
-import com.cinelume.iptv.ui.theme.ScrimHeavy
-import com.cinelume.iptv.ui.theme.ScrimMedium
 import com.cinelume.iptv.ui.theme.TextMuted
 import com.cinelume.iptv.ui.theme.TextPrimary
 import com.cinelume.iptv.ui.theme.TextSecondary
@@ -114,6 +119,7 @@ fun MobileHomeScreen(
     onFilterSelected: (MobileCatalogFilter) -> Unit,
     onTogglePostersOnly: (Boolean) -> Unit,
     onOpenCustomize: () -> Unit,
+    heroPreviewSnapshot: HeroPreviewUiSnapshot = HeroPreviewUiSnapshot(),
     onOpenEpg: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
     onOpenSources: () -> Unit = {},
@@ -150,24 +156,31 @@ fun MobileHomeScreen(
     ) {
         // Pinned Header & Search Bar — stays visible above soft keyboard at all times
         Surface(
-            color = ObsidianBase.copy(alpha = 0.96f),
+            color = ObsidianBase.copy(alpha = 0.97f),
             tonalElevation = 2.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 760.dp)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .widthIn(max = 760.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    CineLumeBrandMark(iconSize = 28.dp, showDemoBadge = isDemoSource)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CineLumeBrandMark(
+                            iconSize = 28.dp,
+                            showDemoBadge = isDemoSource,
+                            compact = true,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = onOpenSources,
                             modifier = Modifier
@@ -386,7 +399,15 @@ fun MobileHomeScreen(
                                 .testTag("mobile_nav_history_button")
                         )
                     }
+                    }
                 }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(CinemaOutline.copy(alpha = 0.45f))
+                )
             }
         }
 
@@ -416,29 +437,35 @@ fun MobileHomeScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("mobile_catalog_list"),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(22.dp)
                 ) {
                     // Featured Hero Card
                     uiState.heroItem?.let { hero ->
                         item(key = "mobile_hero") {
-                            MobileHeroCard(
-                                item = hero,
-                                onPlay = {
-                                    val anchor = uiState.lastFocusAnchor
-                                    onPlayItem(hero, anchor?.sectionId, anchor?.itemIndex)
-                                },
-                                onDetails = {
-                                    val anchor = uiState.lastFocusAnchor
-                                    onOpenDetails(
-                                        hero,
-                                        anchor?.sectionId ?: CatalogSectionId.MOVIES,
-                                        anchor?.itemIndex ?: 0
-                                    )
-                                },
-                                onToggleMyList = { onToggleMyList(hero.id) },
-                                modifier = Modifier.padding(horizontal = 16.dp)
-                            )
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                MobileHeroCard(
+                                    item = hero,
+                                    heroPreviewSnapshot = heroPreviewSnapshot,
+                                    onPlay = {
+                                        val anchor = uiState.lastFocusAnchor
+                                        onPlayItem(hero, anchor?.sectionId, anchor?.itemIndex)
+                                    },
+                                    onDetails = {
+                                        val anchor = uiState.lastFocusAnchor
+                                        onOpenDetails(
+                                            hero,
+                                            anchor?.sectionId ?: CatalogSectionId.MOVIES,
+                                            anchor?.itemIndex ?: 0
+                                        )
+                                    },
+                                    onToggleMyList = { onToggleMyList(hero.id) },
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .widthIn(max = 760.dp)
+                                        .padding(horizontal = 16.dp)
+                                )
+                            }
                         }
                     }
 
@@ -452,6 +479,7 @@ fun MobileHomeScreen(
                             rowListState = scrollMemory.rowStateFor(section.id),
                             postersOnlyMode = uiState.postersOnlyMode,
                             anchoredCardKey = uiState.lastFocusAnchor?.cardKey,
+                            isActiveSection = uiState.lastFocusAnchor?.sectionId == section.id,
                             focusRequesterFor = { key ->
                                 cardFocusRequesters.getOrPut(key) { FocusRequester() }
                             },
@@ -472,6 +500,7 @@ fun MobileHomeScreen(
 @Composable
 private fun MobileHeroCard(
     item: MediaItem,
+    heroPreviewSnapshot: HeroPreviewUiSnapshot,
     onPlay: () -> Unit,
     onDetails: () -> Unit,
     onToggleMyList: () -> Unit,
@@ -480,49 +509,99 @@ private fun MobileHeroCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .aspectRatio(16f / 10.5f)
+            .aspectRatio(16f / 11.2f)
             .clip(RoundedCornerShape(18.dp))
-            .border(1.dp, CinemaOutline, RoundedCornerShape(18.dp))
+            .background(CinemaCardSurface)
+            .border(1.dp, CinemaOutline.copy(alpha = 0.85f), RoundedCornerShape(18.dp))
             .testTag("mobile_hero_card")
     ) {
-        CineLumeArtworkSurface(
+        Crossfade(
+            targetState = item,
+            animationSpec = tween(durationMillis = 280),
+            label = "mobile_hero_backdrop_crossfade"
+        ) { currentHero ->
+            CineLumeArtworkSurface(
+                item = currentHero,
+                preferBackdrop = true,
+                contentDescription = stringResource(R.string.cd_hero_backdrop, currentHero.title),
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        HeroPreviewVideoSurface(
+            snapshot = heroPreviewSnapshot,
             item = item,
-            preferBackdrop = true,
-            contentDescription = stringResource(R.string.cd_hero_backdrop, item.title),
             modifier = Modifier.fillMaxSize()
         )
+
+        // Ambient bottom accent glow + multi-stop reading scrim preserving clear artwork at top
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to Color.Transparent,
-                        0.38f to ScrimMedium,
-                        1.0f to ScrimHeavy
+                        0.0f to ObsidianBase.copy(alpha = 0.25f),
+                        0.26f to Color.Transparent,
+                        0.50f to ObsidianBase.copy(alpha = 0.72f),
+                        0.78f to ObsidianBase.copy(alpha = 0.94f),
+                        1.0f to ObsidianBase
                     )
                 )
         )
+        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+            val center = Offset(x = size.width * 0.16f, y = size.height * 0.72f)
+            val radius = size.maxDimension * 0.55f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        item.artPalette.accent.copy(alpha = 0.14f),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = radius
+                ),
+                radius = radius,
+                center = center
+            )
+        }
 
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (item.mediaType == MediaType.LIVE_CHANNEL) {
                     LiveBadge()
+                    item.channelNumber?.let { ch ->
+                        QualityBadge(
+                            label = "CH ${ch.toString().padStart(2, '0')}",
+                            highlighted = true
+                        )
+                    }
+                    item.genres.firstOrNull()?.let { genre ->
+                        QualityBadge(label = genre)
+                    }
                 } else {
                     QualityBadge(label = item.highestQualityLabel, highlighted = true)
                     QualityBadge(label = item.year.toString())
                     QualityBadge(label = item.maturityRating)
+                    if (item.mediaType == MediaType.SERIES) {
+                        QualityBadge(label = "${item.seasons.size} Temp.")
+                    }
                 }
             }
 
             Text(
                 text = item.title,
-                style = MaterialTheme.typography.headlineMedium,
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    shadow = Shadow(
+                        color = ObsidianBase.copy(alpha = 0.85f),
+                        offset = Offset(0f, 1.5f),
+                        blurRadius = 6f
+                    )
+                ),
                 color = TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -530,12 +609,18 @@ private fun MobileHeroCard(
             )
 
             Text(
-                text = item.synopsis,
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
+                text = if (item.mediaType == MediaType.LIVE_CHANNEL) {
+                    item.currentProgram ?: item.synopsis
+                } else {
+                    item.synopsis
+                },
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                color = TextPrimary.copy(alpha = 0.88f),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+
+            Spacer(modifier = Modifier.height(1.dp))
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -560,8 +645,11 @@ private fun MobileHeroCard(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = stringResource(
-                            if (item.hasContinueWatchingProgress) R.string.action_resume
-                            else R.string.action_watch
+                            when {
+                                item.mediaType == MediaType.LIVE_CHANNEL -> R.string.action_watch_live
+                                item.hasContinueWatchingProgress -> R.string.action_resume
+                                else -> R.string.action_watch
+                            }
                         )
                     )
                 }
@@ -569,6 +657,10 @@ private fun MobileHeroCard(
                 OutlinedButton(
                     onClick = onDetails,
                     border = BorderStroke(1.dp, TextPrimary.copy(alpha = 0.35f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = ObsidianBase.copy(alpha = 0.65f),
+                        contentColor = TextPrimary
+                    ),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -592,8 +684,12 @@ private fun MobileHeroCard(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(CinemaCardSurface.copy(alpha = 0.85f))
-                        .border(1.dp, CinemaOutline, RoundedCornerShape(12.dp))
+                        .background(ObsidianBase.copy(alpha = 0.78f))
+                        .border(
+                            1.dp,
+                            if (item.isInMyList) LumeAmber.copy(alpha = 0.7f) else CinemaOutline,
+                            RoundedCornerShape(12.dp)
+                        )
                         .testTag("mobile_hero_mylist_button")
                 ) {
                     Icon(
@@ -616,6 +712,7 @@ private fun MobileCatalogRail(
     rowListState: LazyListState,
     postersOnlyMode: Boolean,
     anchoredCardKey: String?,
+    isActiveSection: Boolean,
     focusRequesterFor: (String) -> FocusRequester,
     onCardFocused: (MediaItem, Int) -> Unit,
     onCardClick: (MediaItem, Int) -> Unit
@@ -624,14 +721,31 @@ private fun MobileCatalogRail(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("rail_${section.id.name.lowercase()}"),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = stringResource(section.titleRes),
-            style = MaterialTheme.typography.titleLarge,
-            color = TextPrimary,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(15.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(if (isActiveSection) LumeAmber else CinemaOutline)
+            )
+            Text(
+                text = stringResource(section.titleRes),
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary
+            )
+            Text(
+                text = section.items.size.toString(),
+                style = MaterialTheme.typography.labelMedium,
+                color = TextMuted
+            )
+        }
 
         LazyRow(
             state = rowListState,
@@ -670,96 +784,105 @@ private fun MobileMediaCard(
     onFocused: () -> Unit,
     onClick: () -> Unit
 ) {
-    val width = if (isWide) 216.dp else 130.dp
-    val height = if (isWide) 124.dp else 195.dp
+    val width = if (isWide) 216.dp else 128.dp
+    val height = if (isWide) 122.dp else 192.dp
 
-    Box(
-        modifier = Modifier
-            .width(width)
-            .height(height)
-            .clip(RoundedCornerShape(12.dp))
-            .background(CinemaCardSurface)
-            .border(
-                width = if (isAnchored) 2.dp else 1.dp,
-                color = if (isAnchored) LumeAmber else CinemaOutline.copy(alpha = 0.65f),
-                shape = RoundedCornerShape(12.dp)
+    Column(modifier = Modifier.width(width)) {
+        Box(
+            modifier = Modifier
+                .width(width)
+                .height(height)
+                .clip(RoundedCornerShape(12.dp))
+                .background(CinemaCardSurface)
+                .border(
+                    width = if (isAnchored) 2.dp else 1.dp,
+                    color = if (isAnchored) LumeAmber else CinemaOutline.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                .focusRequester(focusRequester)
+                .onFocusChanged { if (it.isFocused) onFocused() }
+                .clickable(onClick = onClick)
+                .testTag("card_${sectionId.name.lowercase()}_${item.id}")
+        ) {
+            CineLumeArtworkSurface(
+                item = item,
+                preferBackdrop = isWide,
+                contentDescription = stringResource(R.string.cd_poster_art, item.title),
+                modifier = Modifier.fillMaxSize()
             )
-            .focusRequester(focusRequester)
-            .onFocusChanged { if (it.isFocused) onFocused() }
-            .clickable(onClick = onClick)
-            .testTag("card_${sectionId.name.lowercase()}_${item.id}")
-    ) {
-        CineLumeArtworkSurface(
-            item = item,
-            preferBackdrop = isWide,
-            contentDescription = stringResource(R.string.cd_poster_art, item.title),
-            modifier = Modifier.fillMaxSize()
-        )
 
-        if (!postersOnlyMode) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp)
-            ) {
-                if (item.mediaType == MediaType.LIVE_CHANNEL) {
-                    LiveBadge()
-                } else {
-                    QualityBadge(label = item.highestQualityLabel)
-                }
-            }
-
+            // Subtle bottom edge vignette grounds the progress bar without hiding cover art
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .height(28.dp)
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Transparent, ObsidianBase.copy(alpha = 0.94f))
+                            listOf(Color.Transparent, ObsidianBase.copy(alpha = 0.52f))
                         )
                     )
-                    .padding(horizontal = 8.dp, vertical = 8.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (sectionId == CatalogSectionId.CONTINUE_WATCHING && item.progressFraction > 0f) {
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(TextPrimary.copy(alpha = 0.25f))
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(item.progressFraction)
-                                    .height(3.dp)
-                                    .background(LumeAmber)
-                            )
-                        }
+            )
+
+            if (!postersOnlyMode) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(7.dp)
+                ) {
+                    if (item.mediaType == MediaType.LIVE_CHANNEL) {
+                        LiveBadge()
+                    } else {
+                        QualityBadge(label = item.highestQualityLabel)
                     }
                 }
             }
-        } else if (sectionId == CatalogSectionId.CONTINUE_WATCHING && item.progressFraction > 0f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(ObsidianBase.copy(alpha = 0.65f))
-            ) {
+
+            if (sectionId == CatalogSectionId.CONTINUE_WATCHING && item.progressFraction > 0f) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(item.progressFraction)
-                        .height(3.dp)
-                        .background(LumeAmber)
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(3.5.dp)
+                        .background(ObsidianBase.copy(alpha = 0.72f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(item.progressFraction)
+                            .height(3.5.dp)
+                            .background(LumeAmber)
+                    )
+                }
+            }
+        }
+
+        if (!postersOnlyMode) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = if (isAnchored) FontWeight.Bold else FontWeight.SemiBold
+                ),
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val subtitle = when {
+                item.mediaType == MediaType.LIVE_CHANNEL -> item.currentProgram.orEmpty()
+                sectionId == CatalogSectionId.CONTINUE_WATCHING && item.activeEpisode != null -> {
+                    val ep = item.activeEpisode!!
+                    "T${ep.seasonNumber} E${ep.episodeNumber} • ${ep.title}"
+                }
+                item.mediaType == MediaType.SERIES -> "${item.seasons.size} Temp. • ${item.genres.firstOrNull().orEmpty()}"
+                else -> "${item.year} • ${item.genres.firstOrNull().orEmpty()}"
+            }
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -839,6 +962,21 @@ private fun MobileSearchResultsList(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (item.mediaType == MediaType.LIVE_CHANNEL) {
+                            LiveBadge()
+                        } else {
+                            QualityBadge(label = item.highestQualityLabel)
+                        }
+                        Text(
+                            text = item.year.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted
+                        )
+                    }
                     Text(
                         text = item.title,
                         style = MaterialTheme.typography.titleMedium,
@@ -847,14 +985,18 @@ private fun MobileSearchResultsList(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${item.year} • ${item.genres.joinToString(", ")}",
+                        text = item.genres.joinToString(" • "),
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = item.synopsis,
+                        text = if (item.mediaType == MediaType.LIVE_CHANNEL) {
+                            item.currentProgram ?: item.synopsis
+                        } else {
+                            item.synopsis
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = TextMuted,
                         maxLines = 2,

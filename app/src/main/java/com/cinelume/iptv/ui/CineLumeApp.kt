@@ -1,18 +1,31 @@
 package com.cinelume.iptv.ui
 
+import android.content.Context
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cinelume.iptv.domain.model.CatalogSectionId
 import com.cinelume.iptv.domain.model.MediaType
 import com.cinelume.iptv.player.CineLumePlayerScreen
+import com.cinelume.iptv.player.HeroPreviewBackend
+import com.cinelume.iptv.player.HeroPreviewBackendFactory
+import com.cinelume.iptv.player.HeroPreviewCoordinator
 import com.cinelume.iptv.ui.components.CustomizeHomeDialog
 import com.cinelume.iptv.ui.mobile.MobileDetailsScreen
 import com.cinelume.iptv.ui.mobile.MobileHomeScreen
@@ -33,11 +46,71 @@ import com.cinelume.iptv.ui.tv.TvHomeScreen
 @Composable
 fun CineLumeApp(
     viewModel: CineLumeViewModel,
-    isTv: Boolean
+    isTv: Boolean,
+    heroPreviewBackendFactory: ((Context) -> HeroPreviewBackend)? = null,
+    heroPreviewDwellMs: Long = HeroPreviewCoordinator.DEFAULT_DWELL_DELAY_MS
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     // Preserved across Details/Player navigation so Home restores exact scroll & card focus
     val scrollMemory = remember { HomeScrollMemory() }
+
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val previewScope = rememberCoroutineScope()
+    val heroPreviewCoordinator = remember(context, heroPreviewBackendFactory, heroPreviewDwellMs) {
+        val backend = heroPreviewBackendFactory?.invoke(context)
+            ?: HeroPreviewBackendFactory.create(context)
+        HeroPreviewCoordinator(
+            backend = backend,
+            scope = previewScope,
+            dwellDelayMs = heroPreviewDwellMs
+        )
+    }
+    val heroPreviewSnapshot by heroPreviewCoordinator.snapshot.collectAsStateWithLifecycle()
+    var isLifecycleActive by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+
+    DisposableEffect(lifecycleOwner, heroPreviewCoordinator) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START,
+                Lifecycle.Event.ON_RESUME -> {
+                    isLifecycleActive = true
+                }
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP -> {
+                    isLifecycleActive = false
+                    heroPreviewCoordinator.deactivateAndRelease()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            heroPreviewCoordinator.deactivateAndRelease()
+        }
+    }
+
+    val isHomePreviewActive = uiState.hasCompletedOnboarding &&
+        uiState.currentDestination is CineLumeDestination.Home &&
+        !uiState.isCustomizeDialogOpen &&
+        isLifecycleActive &&
+        (isTv || !uiState.isSearching)
+
+    LaunchedEffect(
+        isHomePreviewActive,
+        uiState.heroVideoPreviewEnabled,
+        uiState.heroItem?.id,
+        uiState.heroItem?.previewUrl
+    ) {
+        heroPreviewCoordinator.updateTarget(
+            isHomeActive = isHomePreviewActive,
+            isPreviewEnabled = uiState.heroVideoPreviewEnabled,
+            heroItem = uiState.heroItem
+        )
+    }
 
     CineLumeTheme(isTv = isTv) {
         Box(
@@ -77,6 +150,7 @@ fun CineLumeApp(
                                     onToggleMyList = viewModel::toggleMyList,
                                     onTogglePostersOnly = viewModel::setPostersOnlyMode,
                                     onOpenCustomize = { viewModel.setCustomizeDialogOpen(true) },
+                                    heroPreviewSnapshot = heroPreviewSnapshot,
                                     onOpenSearch = { viewModel.openDestination(CineLumeDestination.TvSearch) },
                                     onOpenEpg = { viewModel.openDestination(CineLumeDestination.EpgGuide) },
                                     onOpenHistory = { viewModel.openDestination(CineLumeDestination.History) },
@@ -103,6 +177,7 @@ fun CineLumeApp(
                                     onFilterSelected = viewModel::onMobileFilterSelected,
                                     onTogglePostersOnly = viewModel::setPostersOnlyMode,
                                     onOpenCustomize = { viewModel.setCustomizeDialogOpen(true) },
+                                    heroPreviewSnapshot = heroPreviewSnapshot,
                                     onOpenEpg = { viewModel.openDestination(CineLumeDestination.EpgGuide) },
                                     onOpenHistory = { viewModel.openDestination(CineLumeDestination.History) },
                                     onOpenSources = { viewModel.openDestination(CineLumeDestination.Sources) },
@@ -243,8 +318,10 @@ fun CineLumeApp(
                 if (uiState.isCustomizeDialogOpen) {
                     CustomizeHomeDialog(
                         postersOnlyMode = uiState.postersOnlyMode,
+                        heroVideoPreviewEnabled = uiState.heroVideoPreviewEnabled,
                         sectionPreferences = uiState.sectionPreferences,
                         onTogglePostersOnly = viewModel::setPostersOnlyMode,
+                        onToggleHeroVideoPreview = viewModel::setHeroVideoPreviewEnabled,
                         onToggleSectionVisibility = viewModel::toggleSectionVisibility,
                         onMoveSection = viewModel::moveSection,
                         onResetDefaults = viewModel::resetDisplayPreferences,

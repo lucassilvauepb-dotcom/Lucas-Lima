@@ -21,7 +21,7 @@ val LiveCrimsonContainer = Color(0xFF451217)
 
 val TextPrimary = Color(0xFFF8FAFC)
 val TextSecondary = Color(0xFFB8C4D9)
-val TextMuted = Color(0xFF7B8BA6)
+val TextMuted = Color(0xFF8C9BB5)
 
 val ScrimHeavy = Color(0xF0080A0F)
 val ScrimMedium = Color(0xB8080A0F)

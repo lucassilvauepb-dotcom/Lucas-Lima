@@ -3,6 +3,7 @@
     <string name="brand_title">CineLume</string>
     <string name="brand_tag">IPTV</string>
     <string name="demo_mode_badge">Demonstração</string>
+    <string name="demo_mode_badge_short">Demo</string>
     <string name="action_watch">Assistir</string>
     <string name="action_resume">Continuar</string>
     <string name="action_watch_live">Assistir ao vivo</string>
@@ -68,12 +69,15 @@
     <string name="customize_title">Personalizar Home</string>
     <string name="customize_subtitle">Oculte ou reordene as fileiras do catálogo e alterne o modo de capas.</string>
     <string name="customize_posters_only_desc">Oculta textos sobre e abaixo dos pôsteres para visual mais limpo.</string>
+    <string name="customize_hero_preview_title">Prévia em vídeo no destaque</string>
+    <string name="customize_hero_preview_desc">Inicia o vídeo sem som no destaque após pausar sobre um título com prévia disponível.</string>
     <string name="customize_move_up">Mover seção para cima</string>
     <string name="customize_move_down">Mover seção para baixo</string>
     <string name="customize_toggle_visibility">Alternar visibilidade da seção</string>
 
     <string name="cd_brand_logo">Logotipo CineLume IPTV</string>
     <string name="cd_hero_backdrop">Imagem de destaque de %1$s</string>
+    <string name="cd_hero_video_preview">Prévia em vídeo de %1$s</string>
     <string name="cd_poster_art">Capa de %1$s</string>
 
     <!-- Stage 2: Onboarding, Sources, Profiles, EPG, History & Sync -->

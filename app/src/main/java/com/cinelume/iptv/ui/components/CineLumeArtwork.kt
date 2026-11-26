@@ -17,17 +17,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
@@ -35,7 +39,6 @@ import coil.request.ImageRequest
 import com.cinelume.iptv.R
 import com.cinelume.iptv.domain.model.ArtPalette
 import com.cinelume.iptv.domain.model.MediaItem
-import com.cinelume.iptv.ui.theme.CinemaCardSurface
 import com.cinelume.iptv.ui.theme.LiveCrimson
 import com.cinelume.iptv.ui.theme.LumeAmber
 import com.cinelume.iptv.ui.theme.LumeTeal
@@ -47,12 +50,13 @@ import com.cinelume.iptv.ui.theme.TextPrimary
 fun CineLumeBrandMark(
     modifier: Modifier = Modifier,
     iconSize: Dp = 32.dp,
-    showDemoBadge: Boolean = true
+    showDemoBadge: Boolean = true,
+    compact: Boolean = false
 ) {
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
     ) {
         Image(
             painter = painterResource(id = R.drawable.img_cinelume_icon),
@@ -60,28 +64,31 @@ fun CineLumeBrandMark(
             modifier = Modifier
                 .size(iconSize)
                 .clip(RoundedCornerShape(8.dp))
-                .border(1.dp, LumeAmber.copy(alpha = 0.45f), RoundedCornerShape(8.dp)),
+                .border(1.dp, LumeAmber.copy(alpha = 0.5f), RoundedCornerShape(8.dp)),
             contentScale = ContentScale.Crop
         )
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 6.dp)
         ) {
             Text(
                 text = stringResource(R.string.brand_title),
-                style = MaterialTheme.typography.titleLarge,
-                color = TextPrimary
+                style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(5.dp))
                     .background(LumeAmber)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .padding(horizontal = if (compact) 5.dp else 6.dp, vertical = 2.dp)
             ) {
                 Text(
                     text = stringResource(R.string.brand_tag),
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = OnLumeAmber
+                    color = OnLumeAmber,
+                    maxLines = 1
                 )
             }
             if (showDemoBadge) {
@@ -89,13 +96,16 @@ fun CineLumeBrandMark(
                     modifier = Modifier
                         .clip(RoundedCornerShape(5.dp))
                         .background(LumeTeal.copy(alpha = 0.16f))
-                        .border(1.dp, LumeTeal.copy(alpha = 0.4f), RoundedCornerShape(5.dp))
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                        .border(1.dp, LumeTeal.copy(alpha = 0.45f), RoundedCornerShape(5.dp))
+                        .padding(horizontal = if (compact) 6.dp else 7.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = stringResource(R.string.demo_mode_badge),
+                        text = stringResource(
+                            if (compact) R.string.demo_mode_badge_short else R.string.demo_mode_badge
+                        ),
                         style = MaterialTheme.typography.labelSmall,
-                        color = LumeTeal
+                        color = LumeTeal,
+                        maxLines = 1
                     )
                 }
             }
@@ -108,7 +118,8 @@ fun CineLumeArtworkSurface(
     item: MediaItem,
     preferBackdrop: Boolean,
     contentDescription: String?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    alignment: Alignment? = null
 ) {
     @DrawableRes val resId = if (preferBackdrop) {
         item.backdropRes ?: item.posterRes
@@ -120,6 +131,11 @@ fun CineLumeArtworkSurface(
     } else {
         item.posterUrl ?: item.backdropUrl
     }
+    val remoteAlignment = alignment ?: if (preferBackdrop) {
+        BiasAlignment(horizontalBias = 0f, verticalBias = -0.20f)
+    } else {
+        BiasAlignment(horizontalBias = 0f, verticalBias = -0.10f)
+    }
 
     when {
         !remoteUrl.isNullOrBlank() -> {
@@ -130,6 +146,7 @@ fun CineLumeArtworkSurface(
                     .build(),
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
+                alignment = remoteAlignment,
                 modifier = modifier,
                 loading = {
                     ProceduralCinemaArtwork(
@@ -140,10 +157,12 @@ fun CineLumeArtworkSurface(
                 },
                 error = {
                     if (resId != null) {
+                        val fallbackPainter = painterResource(id = resId)
                         Image(
-                            painter = painterResource(id = resId),
+                            painter = fallbackPainter,
                             contentDescription = contentDescription,
                             contentScale = ContentScale.Crop,
+                            alignment = alignment ?: resolveDrawableAlignment(fallbackPainter, preferBackdrop),
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
@@ -157,10 +176,12 @@ fun CineLumeArtworkSurface(
             )
         }
         resId != null -> {
+            val painter = painterResource(id = resId)
             Image(
-                painter = painterResource(id = resId),
+                painter = painter,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
+                alignment = alignment ?: resolveDrawableAlignment(painter, preferBackdrop),
                 modifier = modifier
             )
         }
@@ -171,6 +192,22 @@ fun CineLumeArtworkSurface(
                 modifier = modifier
             )
         }
+    }
+}
+
+private fun resolveDrawableAlignment(painter: Painter, preferBackdrop: Boolean): Alignment {
+    val size = painter.intrinsicSize
+    if (!size.isSpecified || size.width <= 0f || size.height <= 0f) {
+        return Alignment.Center
+    }
+    val isPortraitSource = size.height > size.width * 1.05f
+    val isLandscapeSource = size.width > size.height * 1.05f
+    return when {
+        // Keep upper-middle subject (marquee/character/horizon) intact when framing portrait art in 16:9
+        preferBackdrop && isPortraitSource -> BiasAlignment(horizontalBias = 0f, verticalBias = -0.22f)
+        // Center architectural/focal left-third subject when framing landscape art in 2:3 posters
+        !preferBackdrop && isLandscapeSource -> BiasAlignment(horizontalBias = -0.18f, verticalBias = 0f)
+        else -> Alignment.Center
     }
 }
 
@@ -194,14 +231,14 @@ private fun ProceduralCinemaArtwork(
 
             // Ambient radial cinema lamp glow
             val glowCenter = Offset(
-                x = if (seed % 2 == 0) w * 0.72f else w * 0.28f,
-                y = if (isWide) h * 0.34f else h * 0.30f
+                x = if (seed % 2 == 0) w * 0.70f else w * 0.30f,
+                y = if (isWide) h * 0.34f else h * 0.28f
             )
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        palette.accent.copy(alpha = 0.42f),
-                        palette.primary.copy(alpha = 0.18f),
+                        palette.accent.copy(alpha = 0.44f),
+                        palette.primary.copy(alpha = 0.20f),
                         Color.Transparent
                     ),
                     center = glowCenter,
@@ -231,7 +268,7 @@ private fun ProceduralCinemaArtwork(
                 path = beamPath,
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        palette.accent.copy(alpha = 0.16f),
+                        palette.accent.copy(alpha = 0.18f),
                         Color.Transparent
                     )
                 )
@@ -239,16 +276,25 @@ private fun ProceduralCinemaArtwork(
 
             // Crisp architectural horizon / lens arcs
             drawCircle(
-                color = palette.accent.copy(alpha = 0.22f),
+                color = palette.accent.copy(alpha = 0.24f),
                 radius = minOf(w, h) * 0.34f,
                 center = glowCenter,
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
             )
             drawCircle(
-                color = TextPrimary.copy(alpha = 0.08f),
+                color = TextPrimary.copy(alpha = 0.09f),
                 radius = minOf(w, h) * 0.54f,
                 center = glowCenter,
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
+            )
+
+            // Subtle cinema depth vignette
+            drawRect(
+                brush = Brush.verticalGradient(
+                    0.0f to TextPrimary.copy(alpha = 0.05f),
+                    0.45f to Color.Transparent,
+                    1.0f to ObsidianBase.copy(alpha = 0.48f)
+                )
             )
         }
     }
@@ -264,13 +310,13 @@ fun QualityBadge(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
             .background(
-                if (highlighted) LumeAmber.copy(alpha = 0.18f)
-                else CinemaCardSurface.copy(alpha = 0.88f)
+                if (highlighted) Color(0xE61B1408)
+                else ObsidianBase.copy(alpha = 0.86f)
             )
             .border(
                 width = 1.dp,
-                color = if (highlighted) LumeAmber.copy(alpha = 0.65f)
-                else TextPrimary.copy(alpha = 0.22f),
+                color = if (highlighted) LumeAmber.copy(alpha = 0.72f)
+                else TextPrimary.copy(alpha = 0.24f),
                 shape = RoundedCornerShape(6.dp)
             )
             .padding(horizontal = 8.dp, vertical = 3.dp)
@@ -278,7 +324,8 @@ fun QualityBadge(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = if (highlighted) LumeAmber else TextPrimary
+            color = if (highlighted) LumeAmber else TextPrimary,
+            maxLines = 1
         )
     }
 }
@@ -291,6 +338,7 @@ fun LiveBadge(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
             .background(LiveCrimson)
+            .border(1.dp, TextPrimary.copy(alpha = 0.24f), RoundedCornerShape(6.dp))
             .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -304,7 +352,8 @@ fun LiveBadge(
         Text(
             text = stringResource(R.string.player_live_badge),
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-            color = TextPrimary
+            color = TextPrimary,
+            maxLines = 1
         )
     }
 }

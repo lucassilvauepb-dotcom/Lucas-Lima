@@ -46,14 +46,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
@@ -72,6 +75,8 @@ import com.cinelume.iptv.domain.model.MediaItem
 import com.cinelume.iptv.domain.model.MediaType
 import com.cinelume.iptv.domain.model.SourceType
 import com.cinelume.iptv.domain.model.SyncBannerState
+import com.cinelume.iptv.player.HeroPreviewUiSnapshot
+import com.cinelume.iptv.player.HeroPreviewVideoSurface
 import com.cinelume.iptv.ui.components.CineLumeArtworkSurface
 import com.cinelume.iptv.ui.components.CineLumeBrandMark
 import com.cinelume.iptv.ui.components.LiveBadge
@@ -84,8 +89,7 @@ import com.cinelume.iptv.ui.theme.LumeAmberBright
 import com.cinelume.iptv.ui.theme.LumeTeal
 import com.cinelume.iptv.ui.theme.ObsidianBase
 import com.cinelume.iptv.ui.theme.OnLumeAmber
-import com.cinelume.iptv.ui.theme.ScrimHeavy
-import com.cinelume.iptv.ui.theme.ScrimMedium
+import com.cinelume.iptv.ui.theme.TextMuted
 import com.cinelume.iptv.ui.theme.TextPrimary
 import com.cinelume.iptv.ui.theme.TextSecondary
 
@@ -107,6 +111,7 @@ fun TvHomeScreen(
     onToggleMyList: (String) -> Unit,
     onTogglePostersOnly: (Boolean) -> Unit,
     onOpenCustomize: () -> Unit,
+    heroPreviewSnapshot: HeroPreviewUiSnapshot = HeroPreviewUiSnapshot(),
     onOpenSearch: () -> Unit = {},
     onOpenEpg: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
@@ -153,7 +158,7 @@ fun TvHomeScreen(
             .background(ObsidianBase)
             .testTag("tv_home_screen")
     ) {
-        val heroHeight = (maxHeight * 0.48f).coerceIn(250.dp, 360.dp)
+        val heroHeight = (maxHeight * 0.50f).coerceIn(256.dp, 368.dp)
 
         Column(modifier = Modifier.fillMaxSize()) {
             // Wide Cinematic Hero Spotlight (keeps first row immediately visible below)
@@ -165,6 +170,7 @@ fun TvHomeScreen(
                 uiState.heroItem?.let { hero ->
                     TvHeroSpotlight(
                         item = hero,
+                        heroPreviewSnapshot = heroPreviewSnapshot,
                         isDemoSource = isDemoSource,
                         activeProfileName = uiState.activeProfile.name,
                         syncBanner = uiState.syncBanner,
@@ -199,8 +205,8 @@ fun TvHomeScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("tv_catalog_rails"),
-                contentPadding = PaddingValues(top = 6.dp, bottom = 36.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(top = 4.dp, bottom = 36.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 itemsIndexed(
                     items = uiState.sections,
@@ -211,6 +217,7 @@ fun TvHomeScreen(
                         rowListState = scrollMemory.rowStateFor(section.id),
                         postersOnlyMode = uiState.postersOnlyMode,
                         focusedCardKey = uiState.lastFocusAnchor?.cardKey,
+                        isActiveSection = uiState.lastFocusAnchor?.sectionId == section.id,
                         focusRequesterFor = { key ->
                             cardFocusRequesters.getOrPut(key) { FocusRequester() }
                         },
@@ -230,6 +237,7 @@ fun TvHomeScreen(
 @Composable
 private fun TvHeroSpotlight(
     item: MediaItem,
+    heroPreviewSnapshot: HeroPreviewUiSnapshot,
     isDemoSource: Boolean,
     activeProfileName: String,
     syncBanner: SyncBannerState,
@@ -248,42 +256,77 @@ private fun TvHeroSpotlight(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(ObsidianBase)
             .testTag("tv_hero_spotlight")
     ) {
-        // Crossfade atmospheric backdrop without black flash
-        Crossfade(
-            targetState = item,
-            animationSpec = tween(durationMillis = 360),
-            label = "tv_hero_backdrop_crossfade"
-        ) { currentHero ->
-            CineLumeArtworkSurface(
-                item = currentHero,
-                preferBackdrop = true,
-                contentDescription = stringResource(R.string.cd_hero_backdrop, currentHero.title),
+        // End-weighted cinema backdrop stage prevents extreme horizontal stretching and preserves reading contrast
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxWidth(0.76f)
+                .fillMaxSize()
+        ) {
+            Crossfade(
+                targetState = item,
+                animationSpec = tween(durationMillis = 320),
+                label = "tv_hero_backdrop_crossfade"
+            ) { currentHero ->
+                CineLumeArtworkSurface(
+                    item = currentHero,
+                    preferBackdrop = true,
+                    contentDescription = stringResource(R.string.cd_hero_backdrop, currentHero.title),
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            HeroPreviewVideoSurface(
+                snapshot = heroPreviewSnapshot,
+                item = item,
                 modifier = Modifier.fillMaxSize()
             )
         }
 
-        // Left reading scrim
+        // Subtle ambient cinema projector glow anchored at artwork transition
+        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+            val center = Offset(x = size.width * 0.34f, y = size.height * 0.55f)
+            val radius = size.maxDimension * 0.45f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        item.artPalette.accent.copy(alpha = 0.14f),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = radius
+                ),
+                radius = radius,
+                center = center
+            )
+        }
+
+        // Smooth multi-stop left-to-right reading feather scrim
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.horizontalGradient(
-                        0.0f to ScrimHeavy,
-                        0.45f to ScrimMedium,
-                        0.78f to Color.Transparent
+                        0.0f to ObsidianBase,
+                        0.26f to ObsidianBase,
+                        0.44f to ObsidianBase.copy(alpha = 0.88f),
+                        0.66f to ObsidianBase.copy(alpha = 0.34f),
+                        0.95f to Color.Transparent
                     )
                 )
         )
-        // Bottom blend into catalog rails
+
+        // Top protective scrim for D-Pad navigation bar
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to ObsidianBase.copy(alpha = 0.56f),
-                        0.45f to Color.Transparent,
+                        0.0f to ObsidianBase.copy(alpha = 0.72f),
+                        0.32f to Color.Transparent,
+                        0.72f to Color.Transparent,
                         1.0f to ObsidianBase
                     )
                 )
@@ -294,20 +337,20 @@ private fun TvHeroSpotlight(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 44.dp, vertical = 14.dp),
+                .padding(horizontal = 44.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                CineLumeBrandMark(iconSize = 32.dp, showDemoBadge = isDemoSource)
+                CineLumeBrandMark(iconSize = 30.dp, showDemoBadge = isDemoSource)
                 if (syncBanner is SyncBannerState.Syncing || syncBanner is SyncBannerState.PreservedCache) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(ObsidianBase.copy(alpha = 0.78f))
+                            .background(ObsidianBase.copy(alpha = 0.84f))
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                             .testTag("tv_sync_banner"),
                         verticalAlignment = Alignment.CenterVertically,
@@ -334,7 +377,7 @@ private fun TvHeroSpotlight(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TvTopNavButton(
                     icon = Icons.Rounded.Search,
                     label = stringResource(R.string.nav_search),
@@ -384,13 +427,13 @@ private fun TvHeroSpotlight(
             }
         }
 
-        // Hero Content (10-foot legible hierarchy)
+        // Hero Content (10-foot legible hierarchy over dark obsidian stage)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .fillMaxWidth(0.64f)
-                .padding(start = 48.dp, end = 24.dp, bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .fillMaxWidth(0.56f)
+                .padding(start = 48.dp, end = 24.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -403,6 +446,9 @@ private fun TvHeroSpotlight(
                             label = "CH ${ch.toString().padStart(2, '0')}",
                             highlighted = true
                         )
+                    }
+                    item.genres.firstOrNull()?.let { genre ->
+                        QualityBadge(label = genre)
                     }
                 } else {
                     QualityBadge(label = item.highestQualityLabel, highlighted = true)
@@ -418,7 +464,13 @@ private fun TvHeroSpotlight(
 
             Text(
                 text = item.title,
-                style = MaterialTheme.typography.displayMedium,
+                style = MaterialTheme.typography.displayMedium.copy(
+                    shadow = Shadow(
+                        color = ObsidianBase.copy(alpha = 0.85f),
+                        offset = Offset(0f, 2f),
+                        blurRadius = 8f
+                    )
+                ),
                 color = TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -431,8 +483,8 @@ private fun TvHeroSpotlight(
                 } else {
                     item.synopsis
                 },
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                color = TextPrimary.copy(alpha = 0.86f),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -440,7 +492,7 @@ private fun TvHeroSpotlight(
             Spacer(modifier = Modifier.height(2.dp))
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(
@@ -477,11 +529,11 @@ private fun TvHeroSpotlight(
                 OutlinedButton(
                     onClick = onDetails,
                     border = OutlinedButtonDefaults.border(
-                        border = Border(BorderStroke(1.dp, TextPrimary.copy(alpha = 0.35f))),
+                        border = Border(BorderStroke(1.dp, TextPrimary.copy(alpha = 0.32f))),
                         focusedBorder = Border(BorderStroke(2.dp, LumeAmber))
                     ),
                     colors = OutlinedButtonDefaults.colors(
-                        containerColor = ObsidianBase.copy(alpha = 0.55f),
+                        containerColor = ObsidianBase.copy(alpha = 0.72f),
                         contentColor = TextPrimary,
                         focusedContainerColor = CinemaCardSurface,
                         focusedContentColor = TextPrimary
@@ -503,12 +555,12 @@ private fun TvHeroSpotlight(
                 OutlinedButton(
                     onClick = onToggleMyList,
                     border = OutlinedButtonDefaults.border(
-                        border = Border(BorderStroke(1.dp, TextPrimary.copy(alpha = 0.35f))),
+                        border = Border(BorderStroke(1.dp, TextPrimary.copy(alpha = 0.32f))),
                         focusedBorder = Border(BorderStroke(2.dp, LumeAmber))
                     ),
                     colors = OutlinedButtonDefaults.colors(
-                        containerColor = ObsidianBase.copy(alpha = 0.55f),
-                        contentColor = TextPrimary,
+                        containerColor = ObsidianBase.copy(alpha = 0.72f),
+                        contentColor = if (item.isInMyList) LumeAmber else TextPrimary,
                         focusedContainerColor = CinemaCardSurface,
                         focusedContentColor = LumeAmber
                     ),
@@ -539,6 +591,7 @@ private fun TvCatalogRail(
     rowListState: LazyListState,
     postersOnlyMode: Boolean,
     focusedCardKey: String?,
+    isActiveSection: Boolean,
     focusRequesterFor: (String) -> FocusRequester,
     onCardFocused: (MediaItem, Int) -> Unit,
     onCardClick: (MediaItem, Int) -> Unit
@@ -548,17 +601,34 @@ private fun TvCatalogRail(
             .fillMaxWidth()
             .testTag("rail_${section.id.name.lowercase()}")
     ) {
-        Text(
-            text = stringResource(section.titleRes),
-            style = MaterialTheme.typography.titleLarge,
-            color = TextPrimary,
-            modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 2.dp)
-        )
+        Row(
+            modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(16.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(if (isActiveSection) LumeAmber else CinemaOutline)
+            )
+            Text(
+                text = stringResource(section.titleRes),
+                style = MaterialTheme.typography.titleLarge,
+                color = if (isActiveSection) TextPrimary else TextPrimary.copy(alpha = 0.90f)
+            )
+            Text(
+                text = section.items.size.toString(),
+                style = MaterialTheme.typography.labelMedium,
+                color = TextMuted
+            )
+        }
 
         // Generous vertical & horizontal contentPadding prevents any clipping or row shifting on 1.055x focus scale
         LazyRow(
             state = rowListState,
-            contentPadding = PaddingValues(horizontal = 48.dp, vertical = 14.dp),
+            contentPadding = PaddingValues(horizontal = 48.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -594,142 +664,133 @@ private fun TvMediaCard(
     onClick: () -> Unit
 ) {
     // Strictly proportional dimensions: 16:9 for wide cards, 2:3 for cinema posters
-    val cardWidth = if (isWide) 244.dp else 146.dp
-    val cardHeight = if (isWide) 138.dp else 219.dp
+    val cardWidth = if (isWide) 240.dp else 144.dp
+    val cardHeight = if (isWide) 135.dp else 216.dp
 
-    Card(
-        onClick = onClick,
-        shape = CardDefaults.shape(shape = RoundedCornerShape(12.dp)),
-        scale = CardDefaults.scale(focusedScale = 1.055f),
-        border = CardDefaults.border(
-            border = Border(
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (isAnchor) LumeAmber.copy(alpha = 0.45f) else CinemaOutline.copy(alpha = 0.5f)
-                ),
-                shape = RoundedCornerShape(12.dp)
-            ),
-            focusedBorder = Border(
-                border = BorderStroke(2.5.dp, LumeAmber),
-                shape = RoundedCornerShape(12.dp)
-            )
-        ),
-        glow = CardDefaults.glow(
-            focusedGlow = Glow(
-                elevationColor = LumeAmber.copy(alpha = 0.42f),
-                elevation = 16.dp
-            )
-        ),
-        colors = CardDefaults.colors(containerColor = CinemaCardSurface),
-        modifier = Modifier
-            .width(cardWidth)
-            .height(cardHeight)
-            .focusRequester(focusRequester)
-            .onFocusChanged { focusState ->
-                if (focusState.isFocused) {
-                    onFocused()
-                }
-            }
-            .testTag("card_${sectionId.name.lowercase()}_${item.id}")
+    Column(
+        modifier = Modifier.width(cardWidth)
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            CineLumeArtworkSurface(
-                item = item,
-                preferBackdrop = isWide,
-                contentDescription = stringResource(R.string.cd_poster_art, item.title),
-                modifier = Modifier.fillMaxSize()
-            )
-
-            // Top badges (always compact inside card bounds)
-            if (!postersOnlyMode) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (item.mediaType == MediaType.LIVE_CHANNEL) {
-                        LiveBadge()
-                    } else {
-                        QualityBadge(label = item.highestQualityLabel)
+        Card(
+            onClick = onClick,
+            shape = CardDefaults.shape(shape = RoundedCornerShape(12.dp)),
+            scale = CardDefaults.scale(focusedScale = 1.055f),
+            border = CardDefaults.border(
+                border = Border(
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isAnchor) LumeAmber.copy(alpha = 0.55f) else CinemaOutline.copy(alpha = 0.55f)
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                ),
+                focusedBorder = Border(
+                    border = BorderStroke(2.5.dp, LumeAmber),
+                    shape = RoundedCornerShape(12.dp)
+                )
+            ),
+            glow = CardDefaults.glow(
+                focusedGlow = Glow(
+                    elevationColor = LumeAmber.copy(alpha = 0.42f),
+                    elevation = 16.dp
+                )
+            ),
+            colors = CardDefaults.colors(containerColor = CinemaCardSurface),
+            modifier = Modifier
+                .width(cardWidth)
+                .height(cardHeight)
+                .focusRequester(focusRequester)
+                .onFocusChanged { focusState ->
+                    if (focusState.isFocused) {
+                        onFocused()
                     }
                 }
-            }
+                .testTag("card_${sectionId.name.lowercase()}_${item.id}")
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                CineLumeArtworkSurface(
+                    item = item,
+                    preferBackdrop = isWide,
+                    contentDescription = stringResource(R.string.cd_poster_art, item.title),
+                    modifier = Modifier.fillMaxSize()
+                )
 
-            // Bottom gradient + bounded text inside card (hidden when postersOnlyMode = true)
-            if (!postersOnlyMode) {
+                // Subtle bottom edge vignette keeps cover artwork clear while grounding badges & progress bar
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
+                        .height(34.dp)
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, ObsidianBase.copy(alpha = 0.92f))
+                                colors = listOf(Color.Transparent, ObsidianBase.copy(alpha = 0.55f))
                             )
                         )
-                        .padding(horizontal = 10.dp, vertical = 10.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val subtitle = when {
-                            item.mediaType == MediaType.LIVE_CHANNEL -> item.currentProgram.orEmpty()
-                            sectionId == CatalogSectionId.CONTINUE_WATCHING && item.activeEpisode != null -> {
-                                val ep = item.activeEpisode!!
-                                "T${ep.seasonNumber} E${ep.episodeNumber} • ${ep.title}"
-                            }
-                            item.mediaType == MediaType.SERIES -> "${item.seasons.size} Temp. • ${item.genres.firstOrNull().orEmpty()}"
-                            else -> "${item.year} • ${item.genres.firstOrNull().orEmpty()}"
-                        }
-                        if (subtitle.isNotBlank()) {
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (sectionId == CatalogSectionId.CONTINUE_WATCHING && item.progressFraction > 0f) {
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(4.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(TextPrimary.copy(alpha = 0.22f))
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(item.progressFraction)
-                                        .height(4.dp)
-                                        .background(LumeAmber)
-                                )
-                            }
+                )
+
+                // Top-start compact badge inside card bounds (hidden in posters-only mode)
+                if (!postersOnlyMode) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (item.mediaType == MediaType.LIVE_CHANNEL) {
+                            LiveBadge()
+                        } else {
+                            QualityBadge(label = item.highestQualityLabel)
                         }
                     }
                 }
-            } else if (sectionId == CatalogSectionId.CONTINUE_WATCHING && item.progressFraction > 0f) {
-                // Keep minimal progress indicator bar at bottom edge even in posters-only mode
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .background(ObsidianBase.copy(alpha = 0.65f))
-                ) {
+
+                // Sleek playback progress bar integrated at bottom edge of Continue Watching cards
+                if (sectionId == CatalogSectionId.CONTINUE_WATCHING && item.progressFraction > 0f) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(item.progressFraction)
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
                             .height(4.dp)
-                            .background(LumeAmber)
-                    )
+                            .background(ObsidianBase.copy(alpha = 0.72f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(item.progressFraction)
+                                .height(4.dp)
+                                .background(LumeAmber)
+                        )
+                    }
                 }
+            }
+        }
+
+        // Crisp title & metadata placed below the artwork frame for unobstructed covers and 10-foot legibility
+        if (!postersOnlyMode) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = if (isAnchor) FontWeight.Bold else FontWeight.SemiBold
+                ),
+                color = if (isAnchor) TextPrimary else TextPrimary.copy(alpha = 0.92f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val subtitle = when {
+                item.mediaType == MediaType.LIVE_CHANNEL -> item.currentProgram.orEmpty()
+                sectionId == CatalogSectionId.CONTINUE_WATCHING && item.activeEpisode != null -> {
+                    val ep = item.activeEpisode!!
+                    "T${ep.seasonNumber} E${ep.episodeNumber} • ${ep.title}"
+                }
+                item.mediaType == MediaType.SERIES -> "${item.seasons.size} Temp. • ${item.genres.firstOrNull().orEmpty()}"
+                else -> "${item.year} • ${item.genres.firstOrNull().orEmpty()}"
+            }
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -745,13 +806,13 @@ private fun TvTopNavButton(
 ) {
     OutlinedButton(
         onClick = onClick,
-        contentPadding = PaddingValues(horizontal = if (label != null) 12.dp else 10.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = if (label != null) 11.dp else 9.dp, vertical = 6.dp),
         border = OutlinedButtonDefaults.border(
-            border = Border(BorderStroke(1.dp, CinemaOutline)),
+            border = Border(BorderStroke(1.dp, CinemaOutline.copy(alpha = 0.85f))),
             focusedBorder = Border(BorderStroke(2.dp, LumeAmber))
         ),
         colors = OutlinedButtonDefaults.colors(
-            containerColor = ObsidianBase.copy(alpha = 0.68f),
+            containerColor = ObsidianBase.copy(alpha = 0.78f),
             contentColor = TextPrimary,
             focusedContainerColor = CinemaCardSurface,
             focusedContentColor = LumeAmber
@@ -764,7 +825,7 @@ private fun TvTopNavButton(
             modifier = Modifier.size(16.dp)
         )
         if (label != null) {
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,

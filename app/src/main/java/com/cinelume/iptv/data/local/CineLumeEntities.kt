@@ -64,6 +64,7 @@ data class CachedMediaEntity(
     val backdropRes: Int?,
     val posterUrl: String?,
     val backdropUrl: String?,
+    val previewUrl: String? = null,
     val palettePrimary: Int,
     val paletteSecondary: Int,
     val paletteAccent: Int,
@@ -224,6 +225,7 @@ fun MediaItem.toCachedEntity(sourceId: String, sortOrder: Int): CachedMediaEntit
     backdropRes = backdropRes,
     posterUrl = posterUrl,
     backdropUrl = backdropUrl,
+    previewUrl = previewUrl,
     palettePrimary = artPalette.primary.toArgb(),
     paletteSecondary = artPalette.secondary.toArgb(),
     paletteAccent = artPalette.accent.toArgb(),
@@ -283,6 +285,7 @@ fun CachedMediaEntity.toDomain(
         backdropRes = backdropRes,
         posterUrl = posterUrl,
         backdropUrl = backdropUrl,
+        previewUrl = previewUrl,
         artPalette = ArtPalette(
             primary = Color(palettePrimary),
             secondary = Color(paletteSecondary),

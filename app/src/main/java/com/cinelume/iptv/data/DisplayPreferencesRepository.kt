@@ -21,6 +21,7 @@ object DefaultIds {
 
 data class DisplayPreferences(
     val postersOnlyMode: Boolean = false,
+    val heroVideoPreviewEnabled: Boolean = false,
     val sections: List<SectionPreference> = CatalogSectionId.defaultOrder.map {
         SectionPreference(id = it, isVisible = true)
     },
@@ -32,6 +33,7 @@ data class DisplayPreferences(
 interface DisplayPreferencesRepository {
     val preferences: Flow<DisplayPreferences>
     suspend fun setPostersOnlyMode(enabled: Boolean)
+    suspend fun setHeroVideoPreviewEnabled(enabled: Boolean)
     suspend fun toggleSectionVisibility(sectionId: CatalogSectionId)
     suspend fun moveSection(sectionId: CatalogSectionId, direction: Int)
     suspend fun resetToDefaults()
@@ -52,10 +54,12 @@ class DataStoreDisplayPreferencesRepository(
 
     override val preferences: Flow<DisplayPreferences> = dataStore.data.map { prefs ->
         val postersOnly = prefs[KEY_POSTERS_ONLY] ?: false
+        val heroVideoPreview = prefs[KEY_HERO_VIDEO_PREVIEW] ?: false
         val encodedSections = prefs[KEY_SECTION_CONFIG]
         val sections = decodeSections(encodedSections)
         DisplayPreferences(
             postersOnlyMode = postersOnly,
+            heroVideoPreviewEnabled = heroVideoPreview,
             sections = sections,
             hasCompletedOnboarding = prefs[KEY_ONBOARDING_COMPLETED] ?: false,
             activeProfileId = prefs[KEY_ACTIVE_PROFILE_ID] ?: DefaultIds.DEFAULT_PROFILE_ID,
@@ -66,6 +70,12 @@ class DataStoreDisplayPreferencesRepository(
     override suspend fun setPostersOnlyMode(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_POSTERS_ONLY] = enabled
+        }
+    }
+
+    override suspend fun setHeroVideoPreviewEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_HERO_VIDEO_PREVIEW] = enabled
         }
     }
 
@@ -96,6 +106,7 @@ class DataStoreDisplayPreferencesRepository(
     override suspend fun resetToDefaults() {
         dataStore.edit { prefs ->
             prefs[KEY_POSTERS_ONLY] = false
+            prefs[KEY_HERO_VIDEO_PREVIEW] = false
             prefs.remove(KEY_SECTION_CONFIG)
         }
     }
@@ -120,6 +131,7 @@ class DataStoreDisplayPreferencesRepository(
 
     companion object {
         private val KEY_POSTERS_ONLY = booleanPreferencesKey("posters_only_mode")
+        private val KEY_HERO_VIDEO_PREVIEW = booleanPreferencesKey("hero_video_preview_enabled_v1")
         private val KEY_SECTION_CONFIG = stringPreferencesKey("section_config_v1")
         private val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed_v1")
         private val KEY_ACTIVE_PROFILE_ID = stringPreferencesKey("active_profile_id_v1")
@@ -160,6 +172,10 @@ class InMemoryDisplayPreferencesRepository(
         _state.value = _state.value.copy(postersOnlyMode = enabled)
     }
 
+    override suspend fun setHeroVideoPreviewEnabled(enabled: Boolean) {
+        _state.value = _state.value.copy(heroVideoPreviewEnabled = enabled)
+    }
+
     override suspend fun toggleSectionVisibility(sectionId: CatalogSectionId) {
         _state.value = _state.value.copy(
             sections = _state.value.sections.map { section ->
@@ -183,6 +199,7 @@ class InMemoryDisplayPreferencesRepository(
     override suspend fun resetToDefaults() {
         _state.value = _state.value.copy(
             postersOnlyMode = false,
+            heroVideoPreviewEnabled = false,
             sections = CatalogSectionId.defaultOrder.map { SectionPreference(it, true) }
         )
     }
