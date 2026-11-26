@@ -1,0 +1,137 @@
+<resources>
+    <string name="app_name">CineLume IPTV</string>
+    <string name="brand_title">CineLume</string>
+    <string name="brand_tag">IPTV</string>
+    <string name="demo_mode_badge">Demonstração</string>
+    <string name="action_watch">Assistir</string>
+    <string name="action_resume">Continuar</string>
+    <string name="action_watch_live">Assistir ao vivo</string>
+    <string name="action_details">Detalhes</string>
+    <string name="action_my_list_add">Minha Lista</string>
+    <string name="action_my_list_added">Na Minha Lista</string>
+    <string name="action_back">Voltar</string>
+    <string name="action_retry">Tentar novamente</string>
+    <string name="action_next_episode">Próximo episódio</string>
+    <string name="action_previous_channel">Canal anterior</string>
+    <string name="action_next_channel">Próximo canal</string>
+    <string name="action_customize_home">Organizar Home</string>
+    <string name="action_close">Fechar</string>
+    <string name="action_posters_only">Somente capas</string>
+    <string name="action_show_titles">Exibir títulos</string>
+    <string name="action_audio_subtitles">Áudio e Legendas</string>
+    <string name="action_aspect_ratio">Proporção</string>
+    <string name="action_play">Reproduzir</string>
+    <string name="action_pause">Pausar</string>
+    <string name="action_rewind_10">Voltar 10s</string>
+    <string name="action_forward_10">Avançar 10s</string>
+    <string name="action_reset_order">Restaurar padrão</string>
+
+    <string name="section_continue_watching">Continuar assistindo</string>
+    <string name="section_my_list">Minha Lista</string>
+    <string name="section_movies">Filmes</string>
+    <string name="section_series">Séries</string>
+    <string name="section_recently_added">Adicionados recentemente</string>
+    <string name="section_live_tv">TV ao Vivo</string>
+
+    <string name="filter_all">Todos</string>
+    <string name="filter_movies">Filmes</string>
+    <string name="filter_series">Séries</string>
+    <string name="filter_live">TV ao Vivo</string>
+    <string name="search_placeholder">Buscar filmes, séries ou canais…</string>
+    <string name="search_clear">Limpar busca</string>
+    <string name="search_empty_title">Nenhum título encontrado</string>
+    <string name="search_empty_subtitle">Tente outro nome, gênero ou limpe o filtro atual.</string>
+
+    <string name="details_versions_heading">Versões e Qualidade disponíveis</string>
+    <string name="details_seasons_heading">Temporadas e Episódios</string>
+    <string name="details_live_heading">Transmissão ao Vivo</string>
+    <string name="details_now_playing">Agora:</string>
+    <string name="details_up_next">A seguir:</string>
+    <string name="details_season_label">Temporada %1$d</string>
+    <string name="details_episode_code">T%1$d • E%2$d</string>
+
+    <string name="player_loading">Carregando stream…</string>
+    <string name="player_buffering">Bufferizando transmissão…</string>
+    <string name="player_live_badge">AO VIVO</string>
+    <string name="player_error_title">Falha ao reproduzir o vídeo</string>
+    <string name="player_error_subtitle">Verifique a conexão de rede ou tente reconectar ao stream.</string>
+    <string name="player_aspect_fit">Ajustar</string>
+    <string name="player_aspect_fill">Preencher</string>
+    <string name="player_aspect_zoom">Zoom</string>
+    <string name="player_tracks_title">Faixas de Áudio e Legendas</string>
+    <string name="player_audio_heading">Áudio</string>
+    <string name="player_subtitles_heading">Legendas</string>
+    <string name="player_subtitles_off">Desativadas</string>
+    <string name="player_track_auto">Automático (Padrão do stream)</string>
+    <string name="player_stage2_hint">CineLume IPTV • Fontes M3U/Xtream e cache local</string>
+
+    <string name="customize_title">Personalizar Home</string>
+    <string name="customize_subtitle">Oculte ou reordene as fileiras do catálogo e alterne o modo de capas.</string>
+    <string name="customize_posters_only_desc">Oculta textos sobre e abaixo dos pôsteres para visual mais limpo.</string>
+    <string name="customize_move_up">Mover seção para cima</string>
+    <string name="customize_move_down">Mover seção para baixo</string>
+    <string name="customize_toggle_visibility">Alternar visibilidade da seção</string>
+
+    <string name="cd_brand_logo">Logotipo CineLume IPTV</string>
+    <string name="cd_hero_backdrop">Imagem de destaque de %1$s</string>
+    <string name="cd_poster_art">Capa de %1$s</string>
+
+    <!-- Stage 2: Onboarding, Sources, Profiles, EPG, History & Sync -->
+    <string name="onboarding_title">Seu cinema e TV ao vivo, no controle</string>
+    <string name="onboarding_subtitle">Importe sua lista M3U ou servidor Xtream com cache instantâneo e EPG, ou explore primeiro o catálogo de demonstração autorizado.</string>
+    <string name="onboarding_add_source">Adicionar fonte</string>
+    <string name="onboarding_explore_demo">Conhecer a demonstração</string>
+    <string name="onboarding_privacy_note">Suas credenciais ficam somente no aparelho e nunca são gravadas em logs ou relatórios.</string>
+
+    <string name="nav_search">Buscar</string>
+    <string name="nav_epg">Guia EPG</string>
+    <string name="nav_history">Histórico</string>
+    <string name="nav_sources">Fontes</string>
+    <string name="nav_profiles">Perfis</string>
+
+    <string name="sync_refreshing">Atualizando catálogo em segundo plano…</string>
+    <string name="sync_preserved_cache">Sem atualização disponível • Último catálogo válido preservado</string>
+    <string name="sync_updated_now">Catálogo sincronizado</string>
+    <string name="action_refresh_now">Atualizar agora</string>
+
+    <string name="sources_title">Fontes IPTV (M3U e Xtream)</string>
+    <string name="sources_subtitle">Gerencie suas listas M3U, contas Xtream e guias XMLTV. O último catálogo válido permanece em cache se a fonte falhar.</string>
+    <string name="sources_add_m3u">Nova lista M3U</string>
+    <string name="sources_add_xtream">Nova fonte Xtream</string>
+    <string name="sources_active_badge">Ativa</string>
+    <string name="sources_use">Usar fonte</string>
+    <string name="sources_delete">Remover</string>
+    <string name="sources_field_name">Nome da fonte</string>
+    <string name="sources_field_m3u_url">URL da lista M3U (http:// ou https://)</string>
+    <string name="sources_field_m3u_inline">Ou cole o conteúdo #EXTM3U diretamente (opcional)</string>
+    <string name="sources_field_xtream_server">Servidor Xtream (ex: https://servidor:8080)</string>
+    <string name="sources_field_xtream_user">Usuário</string>
+    <string name="sources_field_xtream_pass">Senha</string>
+    <string name="sources_field_epg_url">URL do EPG XMLTV (opcional)</string>
+    <string name="sources_save_and_sync">Salvar e sincronizar</string>
+    <string name="sources_cancel">Cancelar</string>
+    <string name="sources_validation_error">Informe um nome e uma URL HTTP/HTTPS válida (ou conteúdo #EXTM3U).</string>
+    <string name="sources_xtream_validation_error">Informe nome, servidor HTTP/HTTPS, usuário e senha válidos.</string>
+
+    <string name="profiles_title">Perfis do CineLume</string>
+    <string name="profiles_subtitle">Cada perfil mantém seus próprios Favoritos, Continuar assistindo e Histórico.</string>
+    <string name="profiles_add">Novo perfil</string>
+    <string name="profiles_name_hint">Nome do perfil</string>
+    <string name="profiles_kids_toggle">Perfil Infantil</string>
+    <string name="profiles_kids_badge">Kids</string>
+    <string name="profiles_active_badge">Em uso</string>
+    <string name="profiles_create">Criar perfil</string>
+
+    <string name="epg_title">Guia de Programação (EPG XMLTV)</string>
+    <string name="epg_subtitle">Programação ao vivo e próximos programas dos canais da fonte ativa.</string>
+    <string name="epg_empty">Nenhum canal com grade EPG disponível nesta fonte.</string>
+    <string name="epg_watch_channel">Assistir canal</string>
+
+    <string name="history_title">Histórico de Reprodução</string>
+    <string name="history_subtitle">Títulos e episódios reproduzidos recentemente no perfil %1$s.</string>
+    <string name="history_clear">Limpar histórico</string>
+    <string name="history_empty">Você ainda não reproduziu nenhum título neste perfil.</string>
+
+    <string name="tv_search_title">Buscar no Catálogo</string>
+    <string name="tv_search_subtitle">Encontre filmes, séries, gêneros, canais ao vivo ou programas do EPG.</string>
+</resources>

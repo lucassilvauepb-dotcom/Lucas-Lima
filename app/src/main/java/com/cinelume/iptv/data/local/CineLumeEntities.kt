@@ -1,0 +1,398 @@
+package com.cinelume.iptv.data.local
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import com.cinelume.iptv.domain.model.ArtPalette
+import com.cinelume.iptv.domain.model.EpgProgram
+import com.cinelume.iptv.domain.model.Episode
+import com.cinelume.iptv.domain.model.IptvSource
+import com.cinelume.iptv.domain.model.MediaItem
+import com.cinelume.iptv.domain.model.MediaType
+import com.cinelume.iptv.domain.model.MediaVariant
+import com.cinelume.iptv.domain.model.Season
+import com.cinelume.iptv.domain.model.SourceType
+import com.cinelume.iptv.domain.model.UserProfile
+import com.cinelume.iptv.domain.model.VideoQuality
+import com.cinelume.iptv.domain.model.WatchHistoryEntry
+import org.json.JSONArray
+import org.json.JSONObject
+
+@Entity(tableName = "profiles")
+data class ProfileEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val avatarColorArgb: Long,
+    val isKids: Boolean = false,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "sources")
+data class SourceEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val type: String,
+    val serverUrl: String,
+    val username: String,
+    val password: String,
+    val inlineM3u: String,
+    val epgUrl: String,
+    val lastSyncMs: Long,
+    val lastSyncItemCount: Int,
+    val lastSyncStatus: String
+)
+
+@Entity(
+    tableName = "cached_media",
+    indices = [Index(value = ["sourceId"])]
+)
+data class CachedMediaEntity(
+    @PrimaryKey val id: String,
+    val sourceId: String,
+    val sortOrder: Int,
+    val title: String,
+    val tagline: String,
+    val synopsis: String,
+    val year: Int,
+    val durationMinutes: Int,
+    val maturityRating: String,
+    val genresJson: String,
+    val mediaType: String,
+    val posterRes: Int?,
+    val backdropRes: Int?,
+    val posterUrl: String?,
+    val backdropUrl: String?,
+    val palettePrimary: Int,
+    val paletteSecondary: Int,
+    val paletteAccent: Int,
+    val motifSeed: Int,
+    val channelNumber: Int?,
+    val epgChannelId: String?,
+    val currentProgram: String?,
+    val nextProgram: String?,
+    val isRecentlyAdded: Boolean,
+    val variantsJson: String,
+    val seasonsJson: String
+)
+
+@Entity(
+    tableName = "favorites",
+    primaryKeys = ["profileId", "mediaId"],
+    indices = [Index(value = ["profileId"])]
+)
+data class FavoriteEntity(
+    val profileId: String,
+    val mediaId: String,
+    val addedAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "watch_progress",
+    primaryKeys = ["profileId", "mediaId", "episodeKey"],
+    indices = [Index(value = ["profileId"])]
+)
+data class WatchProgressEntity(
+    val profileId: String,
+    val mediaId: String,
+    val episodeKey: String, // "" for movies, episodeId for series
+    val positionMs: Long,
+    val durationMs: Long,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "watch_history",
+    indices = [Index(value = ["profileId", "watchedAtMs"])]
+)
+data class WatchHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val profileId: String,
+    val mediaId: String,
+    val episodeId: String?,
+    val title: String,
+    val subtitle: String,
+    val mediaType: String,
+    val watchedAtMs: Long
+)
+
+@Entity(
+    tableName = "epg_programs",
+    indices = [Index(value = ["sourceId", "channelId", "startTimeMs"])]
+)
+data class EpgProgramEntity(
+    @PrimaryKey val id: String,
+    val sourceId: String,
+    val channelId: String,
+    val title: String,
+    val description: String,
+    val startTimeMs: Long,
+    val endTimeMs: Long,
+    val category: String
+)
+
+// --- Entity <-> Domain Mappers ---
+
+fun ProfileEntity.toDomain(): UserProfile = UserProfile(
+    id = id,
+    name = name,
+    avatarColorArgb = avatarColorArgb,
+    isKids = isKids
+)
+
+fun UserProfile.toEntity(): ProfileEntity = ProfileEntity(
+    id = id,
+    name = name,
+    avatarColorArgb = avatarColorArgb,
+    isKids = isKids
+)
+
+fun SourceEntity.toDomain(): IptvSource = IptvSource(
+    id = id,
+    name = name,
+    type = SourceType.entries.find { it.name == type } ?: SourceType.M3U,
+    serverUrl = serverUrl,
+    username = username,
+    password = password,
+    inlineM3u = inlineM3u,
+    epgUrl = epgUrl,
+    lastSyncMs = lastSyncMs,
+    lastSyncItemCount = lastSyncItemCount,
+    lastSyncStatus = lastSyncStatus
+)
+
+fun IptvSource.toEntity(): SourceEntity = SourceEntity(
+    id = id,
+    name = name,
+    type = type.name,
+    serverUrl = serverUrl,
+    username = username,
+    password = password,
+    inlineM3u = inlineM3u,
+    epgUrl = epgUrl,
+    lastSyncMs = lastSyncMs,
+    lastSyncItemCount = lastSyncItemCount,
+    lastSyncStatus = lastSyncStatus
+)
+
+fun EpgProgramEntity.toDomain(): EpgProgram = EpgProgram(
+    id = id,
+    channelId = channelId,
+    title = title,
+    description = description,
+    startTimeMs = startTimeMs,
+    endTimeMs = endTimeMs,
+    category = category
+)
+
+fun EpgProgram.toEntity(sourceId: String): EpgProgramEntity = EpgProgramEntity(
+    id = "${sourceId}_$id",
+    sourceId = sourceId,
+    channelId = channelId,
+    title = title,
+    description = description,
+    startTimeMs = startTimeMs,
+    endTimeMs = endTimeMs,
+    category = category
+)
+
+fun WatchHistoryEntity.toDomain(): WatchHistoryEntry = WatchHistoryEntry(
+    id = id,
+    profileId = profileId,
+    mediaId = mediaId,
+    episodeId = episodeId,
+    title = title,
+    subtitle = subtitle,
+    mediaType = MediaType.entries.find { it.name == mediaType } ?: MediaType.MOVIE,
+    watchedAtMs = watchedAtMs
+)
+
+fun MediaItem.toCachedEntity(sourceId: String, sortOrder: Int): CachedMediaEntity = CachedMediaEntity(
+    id = id,
+    sourceId = sourceId,
+    sortOrder = sortOrder,
+    title = title,
+    tagline = tagline,
+    synopsis = synopsis,
+    year = year,
+    durationMinutes = durationMinutes,
+    maturityRating = maturityRating,
+    genresJson = JSONArray(genres).toString(),
+    mediaType = mediaType.name,
+    posterRes = posterRes,
+    backdropRes = backdropRes,
+    posterUrl = posterUrl,
+    backdropUrl = backdropUrl,
+    palettePrimary = artPalette.primary.toArgb(),
+    paletteSecondary = artPalette.secondary.toArgb(),
+    paletteAccent = artPalette.accent.toArgb(),
+    motifSeed = artPalette.motifSeed,
+    channelNumber = channelNumber,
+    epgChannelId = epgChannelId,
+    currentProgram = currentProgram,
+    nextProgram = nextProgram,
+    isRecentlyAdded = isRecentlyAdded,
+    variantsJson = encodeVariants(variants),
+    seasonsJson = encodeSeasons(seasons)
+)
+
+fun CachedMediaEntity.toDomain(
+    isFavorite: Boolean,
+    progressEntries: List<WatchProgressEntity>,
+    epgProgramsForChannel: List<EpgProgram>,
+    nowMs: Long
+): MediaItem {
+    val type = MediaType.entries.find { it.name == mediaType } ?: MediaType.MOVIE
+    val progressByKey = progressEntries.associateBy { it.episodeKey }
+
+    val decodedSeasons = decodeSeasons(seasonsJson).map { season ->
+        season.copy(
+            episodes = season.episodes.map { ep ->
+                val epProgress = progressByKey[ep.id]
+                if (epProgress != null) {
+                    ep.copy(
+                        progressMs = epProgress.positionMs,
+                        totalDurationMs = if (epProgress.durationMs > 0L) epProgress.durationMs else ep.totalDurationMs
+                    )
+                } else ep
+            }
+        )
+    }
+
+    val movieProgress = progressByKey[""]
+    val latestProgress = progressEntries.maxByOrNull { it.updatedAtMs }
+    val latestEpisodeId = if (type == MediaType.SERIES) {
+        latestProgress?.episodeKey?.takeIf { it.isNotBlank() }
+    } else null
+
+    val liveNow = epgProgramsForChannel.firstOrNull { it.isLiveAt(nowMs) }
+    val liveNext = epgProgramsForChannel.firstOrNull { it.startTimeMs >= (liveNow?.endTimeMs ?: nowMs) }
+
+    return MediaItem(
+        id = id,
+        title = title,
+        tagline = tagline,
+        synopsis = synopsis,
+        year = year,
+        durationMinutes = durationMinutes,
+        maturityRating = maturityRating,
+        genres = decodeStrings(genresJson),
+        mediaType = type,
+        posterRes = posterRes,
+        backdropRes = backdropRes,
+        posterUrl = posterUrl,
+        backdropUrl = backdropUrl,
+        artPalette = ArtPalette(
+            primary = Color(palettePrimary),
+            secondary = Color(paletteSecondary),
+            accent = Color(paletteAccent),
+            motifSeed = motifSeed
+        ),
+        variants = decodeVariants(variantsJson),
+        seasons = decodedSeasons,
+        channelNumber = channelNumber,
+        epgChannelId = epgChannelId,
+        currentProgram = liveNow?.title ?: currentProgram,
+        nextProgram = liveNext?.title ?: nextProgram,
+        isInMyList = isFavorite,
+        isRecentlyAdded = isRecentlyAdded,
+        playbackPositionMs = movieProgress?.positionMs ?: 0L,
+        totalDurationMs = movieProgress?.durationMs?.takeIf { it > 0L } ?: (durationMinutes * 60_000L),
+        lastWatchedEpisodeId = latestEpisodeId,
+        lastWatchedTimestampMs = latestProgress?.updatedAtMs ?: 0L
+    )
+}
+
+private fun encodeVariants(variants: List<MediaVariant>): String {
+    val array = JSONArray()
+    variants.forEach { v ->
+        array.put(
+            JSONObject().apply {
+                put("id", v.id)
+                put("quality", v.quality.name)
+                put("audioLabel", v.audioLabel)
+                put("isDubbed", v.isDubbed)
+                put("streamUrl", v.streamUrl)
+                put("formatTag", v.formatTag)
+            }
+        )
+    }
+    return array.toString()
+}
+
+private fun decodeVariants(json: String): List<MediaVariant> = runCatching {
+    val arr = JSONArray(json)
+    List(arr.length()) { idx ->
+        val obj = arr.getJSONObject(idx)
+        MediaVariant(
+            id = obj.optString("id"),
+            quality = VideoQuality.entries.find { it.name == obj.optString("quality") } ?: VideoQuality.HD,
+            audioLabel = obj.optString("audioLabel", "Dublado"),
+            isDubbed = obj.optBoolean("isDubbed", true),
+            streamUrl = obj.optString("streamUrl"),
+            formatTag = obj.optString("formatTag", "MP4")
+        )
+    }
+}.getOrDefault(emptyList())
+
+private fun encodeSeasons(seasons: List<Season>): String {
+    val sArray = JSONArray()
+    seasons.forEach { season ->
+        val epArray = JSONArray()
+        season.episodes.forEach { ep ->
+            epArray.put(
+                JSONObject().apply {
+                    put("id", ep.id)
+                    put("seasonNumber", ep.seasonNumber)
+                    put("episodeNumber", ep.episodeNumber)
+                    put("title", ep.title)
+                    put("synopsis", ep.synopsis)
+                    put("durationMinutes", ep.durationMinutes)
+                    put("streamUrl", ep.streamUrl)
+                    put("totalDurationMs", ep.totalDurationMs)
+                }
+            )
+        }
+        sArray.put(
+            JSONObject().apply {
+                put("number", season.number)
+                put("title", season.title)
+                put("episodes", epArray)
+            }
+        )
+    }
+    return sArray.toString()
+}
+
+private fun decodeSeasons(json: String): List<Season> = runCatching {
+    val arr = JSONArray(json)
+    List(arr.length()) { sIdx ->
+        val sObj = arr.getJSONObject(sIdx)
+        val epsArr = sObj.optJSONArray("episodes") ?: JSONArray()
+        val episodes = List(epsArr.length()) { eIdx ->
+            val eObj = epsArr.getJSONObject(eIdx)
+            val durationMin = eObj.optInt("durationMinutes", 45)
+            Episode(
+                id = eObj.optString("id"),
+                seasonNumber = eObj.optInt("seasonNumber", 1),
+                episodeNumber = eObj.optInt("episodeNumber", eIdx + 1),
+                title = eObj.optString("title"),
+                synopsis = eObj.optString("synopsis"),
+                durationMinutes = durationMin,
+                streamUrl = eObj.optString("streamUrl"),
+                totalDurationMs = eObj.optLong("totalDurationMs", durationMin * 60_000L)
+            )
+        }
+        Season(
+            number = sObj.optInt("number", sIdx + 1),
+            title = sObj.optString("title", "Temporada ${sIdx + 1}"),
+            episodes = episodes
+        )
+    }
+}.getOrDefault(emptyList())
+
+private fun decodeStrings(json: String): List<String> = runCatching {
+    val arr = JSONArray(json)
+    List(arr.length()) { idx -> arr.optString(idx) }.filter { it.isNotBlank() }
+}.getOrDefault(emptyList())
