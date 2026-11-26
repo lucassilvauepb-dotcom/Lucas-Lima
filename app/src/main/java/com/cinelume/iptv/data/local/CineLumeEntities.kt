@@ -14,6 +14,10 @@ import com.cinelume.iptv.domain.model.MediaType
 import com.cinelume.iptv.domain.model.MediaVariant
 import com.cinelume.iptv.domain.model.Season
 import com.cinelume.iptv.domain.model.SourceType
+import com.cinelume.iptv.domain.model.TmdbCastMember
+import com.cinelume.iptv.domain.model.TmdbEnrichment
+import com.cinelume.iptv.domain.model.TmdbEpisodeMetadata
+import com.cinelume.iptv.domain.model.TmdbTrailer
 import com.cinelume.iptv.domain.model.UserProfile
 import com.cinelume.iptv.domain.model.VideoQuality
 import com.cinelume.iptv.domain.model.WatchHistoryEntry
@@ -417,3 +421,218 @@ private fun decodeStrings(json: String): List<String> = runCatching {
     val arr = JSONArray(json)
     List(arr.length()) { idx -> arr.optString(idx) }.filter { it.isNotBlank() }
 }.getOrDefault(emptyList())
+
+// --- Stage 6: Persistent TMDB Cache Entities ---
+
+@Entity(
+    tableName = "tmdb_metadata",
+    indices = [
+        Index(value = ["tmdbId"]),
+        Index(value = ["fetchedAtMs"])
+    ]
+)
+data class TmdbMetadataEntity(
+    @PrimaryKey val cacheKey: String,
+    val tmdbId: Int,
+    val mediaType: String,
+    val localizedTitle: String?,
+    val originalTitle: String?,
+    val tagline: String?,
+    val synopsis: String?,
+    val year: Int?,
+    val runtimeMinutes: Int?,
+    val maturityRating: String?,
+    val voteAverage: Double?,
+    val popularity: Double,
+    val posterUrl: String?,
+    val backdropUrl: String?,
+    val logoUrl: String?,
+    val genresJson: String,
+    val castJson: String,
+    val directorsJson: String,
+    val trailersJson: String,
+    val recommendedIdsJson: String,
+    val similarIdsJson: String,
+    val releaseDateIso: String?,
+    val languageTag: String,
+    val fetchedAtMs: Long,
+    val isMiss: Boolean
+)
+
+@Entity(
+    tableName = "tmdb_season_episodes",
+    indices = [
+        Index(value = ["tmdbId", "seasonNumber"])
+    ]
+)
+data class TmdbSeasonEpisodesEntity(
+    @PrimaryKey val seasonCacheKey: String,
+    val tmdbId: Int,
+    val seasonNumber: Int,
+    val languageTag: String,
+    val episodesJson: String,
+    val fetchedAtMs: Long
+)
+
+fun TmdbMetadataEntity.toDomain(): TmdbEnrichment = TmdbEnrichment(
+    cacheKey = cacheKey,
+    tmdbId = tmdbId,
+    mediaType = MediaType.entries.find { it.name == mediaType } ?: MediaType.MOVIE,
+    localizedTitle = localizedTitle,
+    originalTitle = originalTitle,
+    tagline = tagline,
+    synopsis = synopsis,
+    year = year,
+    runtimeMinutes = runtimeMinutes,
+    maturityRating = maturityRating,
+    voteAverage = voteAverage,
+    popularity = popularity,
+    posterUrl = posterUrl,
+    backdropUrl = backdropUrl,
+    logoUrl = logoUrl,
+    genres = decodeStrings(genresJson),
+    cast = decodeCast(castJson),
+    directors = decodeStrings(directorsJson),
+    trailers = decodeTrailers(trailersJson),
+    recommendedTmdbIds = decodeInts(recommendedIdsJson),
+    similarTmdbIds = decodeInts(similarIdsJson),
+    releaseDateIso = releaseDateIso,
+    fetchedAtMs = fetchedAtMs,
+    isMiss = isMiss
+)
+
+fun TmdbEnrichment.toEntity(languageTag: String): TmdbMetadataEntity = TmdbMetadataEntity(
+    cacheKey = cacheKey,
+    tmdbId = tmdbId,
+    mediaType = mediaType.name,
+    localizedTitle = localizedTitle,
+    originalTitle = originalTitle,
+    tagline = tagline,
+    synopsis = synopsis,
+    year = year,
+    runtimeMinutes = runtimeMinutes,
+    maturityRating = maturityRating,
+    voteAverage = voteAverage,
+    popularity = popularity,
+    posterUrl = posterUrl,
+    backdropUrl = backdropUrl,
+    logoUrl = logoUrl,
+    genresJson = JSONArray(genres).toString(),
+    castJson = encodeCast(cast),
+    directorsJson = JSONArray(directors).toString(),
+    trailersJson = encodeTrailers(trailers),
+    recommendedIdsJson = JSONArray(recommendedTmdbIds).toString(),
+    similarIdsJson = JSONArray(similarTmdbIds).toString(),
+    releaseDateIso = releaseDateIso,
+    languageTag = languageTag,
+    fetchedAtMs = fetchedAtMs,
+    isMiss = isMiss
+)
+
+fun encodeTmdbEpisodes(episodes: List<TmdbEpisodeMetadata>): String {
+    val arr = JSONArray()
+    episodes.forEach { ep ->
+        arr.put(
+            JSONObject().apply {
+                put("seasonNumber", ep.seasonNumber)
+                put("episodeNumber", ep.episodeNumber)
+                put("title", ep.title ?: "")
+                put("synopsis", ep.synopsis ?: "")
+                put("stillUrl", ep.stillUrl ?: "")
+                put("runtimeMinutes", ep.runtimeMinutes ?: 0)
+                put("voteAverage", ep.voteAverage ?: 0.0)
+            }
+        )
+    }
+    return arr.toString()
+}
+
+fun decodeTmdbEpisodes(json: String): List<TmdbEpisodeMetadata> = runCatching {
+    val arr = JSONArray(json)
+    List(arr.length()) { idx ->
+        val obj = arr.getJSONObject(idx)
+        val runtime = obj.optInt("runtimeMinutes", 0).takeIf { it > 0 }
+        val vote = obj.optDouble("voteAverage", 0.0).takeIf { !it.isNaN() && it > 0.0 }
+        TmdbEpisodeMetadata(
+            seasonNumber = obj.optInt("seasonNumber", 1),
+            episodeNumber = obj.optInt("episodeNumber", idx + 1),
+            title = obj.optString("title").takeIf { it.isNotBlank() },
+            synopsis = obj.optString("synopsis").takeIf { it.isNotBlank() },
+            stillUrl = obj.optString("stillUrl").takeIf { it.isNotBlank() },
+            runtimeMinutes = runtime,
+            voteAverage = vote
+        )
+    }
+}.getOrDefault(emptyList())
+
+private fun encodeCast(cast: List<TmdbCastMember>): String {
+    val arr = JSONArray()
+    cast.forEach { member ->
+        arr.put(
+            JSONObject().apply {
+                put("id", member.id)
+                put("name", member.name)
+                put("character", member.character)
+                put("profileUrl", member.profileUrl ?: "")
+            }
+        )
+    }
+    return arr.toString()
+}
+
+private fun decodeCast(json: String): List<TmdbCastMember> = runCatching {
+    val arr = JSONArray(json)
+    List(arr.length()) { idx ->
+        val obj = arr.getJSONObject(idx)
+        TmdbCastMember(
+            id = obj.optInt("id", idx),
+            name = obj.optString("name"),
+            character = obj.optString("character"),
+            profileUrl = obj.optString("profileUrl").takeIf { it.isNotBlank() }
+        )
+    }.filter { it.name.isNotBlank() }
+}.getOrDefault(emptyList())
+
+private fun encodeTrailers(trailers: List<TmdbTrailer>): String {
+    val arr = JSONArray()
+    trailers.forEach { t ->
+        arr.put(
+            JSONObject().apply {
+                put("id", t.id)
+                put("key", t.key)
+                put("name", t.name)
+                put("site", t.site)
+                put("type", t.type)
+                put("language", t.language)
+                put("isOfficial", t.isOfficial)
+                put("externalUrl", t.externalUrl)
+                put("directPreviewUrl", t.directPreviewUrl ?: "")
+            }
+        )
+    }
+    return arr.toString()
+}
+
+private fun decodeTrailers(json: String): List<TmdbTrailer> = runCatching {
+    val arr = JSONArray(json)
+    List(arr.length()) { idx ->
+        val obj = arr.getJSONObject(idx)
+        TmdbTrailer(
+            id = obj.optString("id"),
+            key = obj.optString("key"),
+            name = obj.optString("name"),
+            site = obj.optString("site"),
+            type = obj.optString("type"),
+            language = obj.optString("language"),
+            isOfficial = obj.optBoolean("isOfficial", false),
+            externalUrl = obj.optString("externalUrl"),
+            directPreviewUrl = obj.optString("directPreviewUrl").takeIf { it.isNotBlank() }
+        )
+    }.filter { it.externalUrl.isNotBlank() }
+}.getOrDefault(emptyList())
+
+private fun decodeInts(json: String): List<Int> = runCatching {
+    val arr = JSONArray(json)
+    List(arr.length()) { idx -> arr.optInt(idx, -1) }.filter { it > 0 }
+}.getOrDefault(emptyList())
+

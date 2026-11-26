@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
@@ -52,11 +55,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cinelume.iptv.R
@@ -64,7 +70,12 @@ import com.cinelume.iptv.domain.model.Episode
 import com.cinelume.iptv.domain.model.MediaItem
 import com.cinelume.iptv.domain.model.MediaType
 import com.cinelume.iptv.domain.model.MediaVariant
+import com.cinelume.iptv.domain.model.TmdbCastMember
+import com.cinelume.iptv.domain.model.TmdbTrailer
 import com.cinelume.iptv.ui.components.CineLumeArtworkSurface
+import com.cinelume.iptv.ui.components.CineLumeCastAvatar
+import com.cinelume.iptv.ui.components.CineLumeEpisodeStill
+import com.cinelume.iptv.ui.components.CineLumeTitleLogoOrText
 import com.cinelume.iptv.ui.components.LiveBadge
 import com.cinelume.iptv.ui.components.QualityBadge
 import com.cinelume.iptv.ui.theme.CinemaCardSurface
@@ -77,9 +88,11 @@ import com.cinelume.iptv.ui.theme.ObsidianBase
 import com.cinelume.iptv.ui.theme.OnLumeAmber
 import com.cinelume.iptv.ui.theme.ScrimHeavy
 import com.cinelume.iptv.ui.theme.ScrimMedium
+import com.cinelume.iptv.ui.theme.TextMuted
 import com.cinelume.iptv.ui.theme.TextPrimary
 import com.cinelume.iptv.ui.theme.TextSecondary
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MobileDetailsScreen(
     item: MediaItem,
@@ -90,7 +103,15 @@ fun MobileDetailsScreen(
     onBack: () -> Unit,
     isLoadingEpisodes: Boolean = false,
     episodesLoadError: String? = null,
-    onRetryLoadEpisodes: () -> Unit = {}
+    onRetryLoadEpisodes: () -> Unit = {},
+    logosEnabled: Boolean = true,
+    trailersEnabled: Boolean = true,
+    castEnabled: Boolean = true,
+    similarItems: List<MediaItem> = emptyList(),
+    recommendedItems: List<MediaItem> = emptyList(),
+    onWatchTrailer: (TmdbTrailer) -> Unit = {},
+    onOpenRelatedItem: (MediaItem) -> Unit = {},
+    onSeasonSelected: (Int) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -119,7 +140,18 @@ fun MobileDetailsScreen(
             selectedSeasonNumber = item.activeEpisode?.seasonNumber ?: item.seasons.first().number
         }
     }
+    LaunchedEffect(item.id, selectedSeasonNumber) {
+        if (item.mediaType == MediaType.SERIES && item.seasons.isNotEmpty()) {
+            onSeasonSelected(selectedSeasonNumber)
+        }
+    }
     val activeSeason = item.seasons.find { it.number == selectedSeasonNumber } ?: item.seasons.firstOrNull()
+    val nextEpisodeId = remember(item.id, item.lastWatchedEpisodeId, item.seasons) {
+        item.nextEpisodeAfterActive?.id
+    }
+    val officialTrailer = remember(item.trailers, trailersEnabled) {
+        if (trailersEnabled) item.primaryTrailer else null
+    }
 
     Box(
         modifier = Modifier
@@ -142,7 +174,9 @@ fun MobileDetailsScreen(
                     CineLumeArtworkSurface(
                         item = item,
                         preferBackdrop = true,
-                        contentDescription = stringResource(R.string.cd_hero_backdrop, item.title),
+                        contentDescription = stringResource(R.string.cd_hero_backdrop, item.cinemaTitle),
+                        targetWidthDp = 640.dp,
+                        targetHeightDp = 400.dp,
                         modifier = Modifier.fillMaxSize()
                     )
                     Box(
@@ -184,7 +218,10 @@ fun MobileDetailsScreen(
                         .padding(horizontal = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         if (item.mediaType == MediaType.LIVE_CHANNEL) {
                             LiveBadge()
                             item.channelNumber?.let { ch ->
@@ -198,23 +235,62 @@ fun MobileDetailsScreen(
                                 QualityBadge(label = "${item.durationMinutes} min")
                             }
                             item.rating?.takeIf { it.isNotBlank() }?.let { rating ->
-                                QualityBadge(label = "★ $rating")
+                                QualityBadge(label = "★ $rating", highlighted = true)
                             }
                         }
                     }
 
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = TextPrimary,
+                    CineLumeTitleLogoOrText(
+                        item = item,
+                        logosEnabled = logosEnabled,
+                        textStyle = MaterialTheme.typography.headlineLarge.copy(
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.65f),
+                                offset = Offset(0f, 2f),
+                                blurRadius = 6f
+                            )
+                        ),
+                        maxLogoWidth = 260.dp,
+                        maxLogoHeight = 68.dp,
+                        maxTextLines = 2,
                         modifier = Modifier.testTag("details_title")
                     )
 
-                    Text(
-                        text = item.genres.joinToString("  •  "),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = LumeTeal
-                    )
+                    val originalTitle = item.originalTitle?.takeIf {
+                        it.isNotBlank() && !it.equals(item.cinemaTitle, ignoreCase = true)
+                    }
+                    if (originalTitle != null) {
+                        Text(
+                            text = stringResource(R.string.details_original_title_label, originalTitle),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("details_original_title")
+                        )
+                    }
+
+                    if (item.genres.isNotEmpty()) {
+                        Text(
+                            text = item.genres.joinToString("  •  "),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = LumeTeal
+                        )
+                    }
+
+                    if (castEnabled && item.directors.isNotEmpty()) {
+                        val labelRes = if (item.mediaType == MediaType.SERIES) {
+                            R.string.details_creators_label
+                        } else {
+                            R.string.details_directors_label
+                        }
+                        Text(
+                            text = stringResource(labelRes, item.directors.joinToString(", ")),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary,
+                            modifier = Modifier.testTag("details_directors")
+                        )
+                    }
 
                     Text(
                         text = item.synopsis,
@@ -290,6 +366,33 @@ fun MobileDetailsScreen(
                                 color = if (item.isInMyList) LumeAmber else TextPrimary
                             )
                         }
+                    }
+
+                    if (officialTrailer != null) {
+                        OutlinedButton(
+                            onClick = { onWatchTrailer(officialTrailer) },
+                            border = BorderStroke(1.dp, LumeTeal.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("details_trailer_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Movie,
+                                contentDescription = null,
+                                tint = LumeTeal,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_watch_trailer),
+                                color = LumeTeal
+                            )
+                        }
+                    }
+
+                    if (item.mediaType != MediaType.LIVE_CHANNEL) {
+                        MobileTechnicalInfoCard(item = item, selectedVariant = selectedVariant)
                     }
                 }
             }
@@ -395,7 +498,7 @@ fun MobileDetailsScreen(
                 }
             }
 
-            // Series Seasons & Episodes (with On-Demand Loading / Retry support)
+            // Series Seasons & Episodes (with On-Demand Loading / Retry support & TMDB Stills)
             if (item.mediaType == MediaType.SERIES && item.seasons.isEmpty()) {
                 item {
                     Column(
@@ -474,7 +577,10 @@ fun MobileDetailsScreen(
                                 val selected = season.number == activeSeason?.number
                                 FilterChip(
                                     selected = selected,
-                                    onClick = { selectedSeasonNumber = season.number },
+                                    onClick = {
+                                        selectedSeasonNumber = season.number
+                                        onSeasonSelected(season.number)
+                                    },
                                     label = {
                                         Text(text = stringResource(R.string.details_season_label, season.number))
                                     },
@@ -497,10 +603,64 @@ fun MobileDetailsScreen(
                     items(episodes, key = { it.id }) { episode ->
                         MobileEpisodeRow(
                             episode = episode,
+                            fallbackItem = item,
+                            isNextEpisode = episode.id == nextEpisodeId,
                             onClick = { onPlayEpisode(episode) },
                             modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
                         )
                     }
+                }
+            }
+
+            // Cast Row with Photos
+            if (castEnabled && item.cast.isNotEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 22.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.details_cast_heading),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            modifier = Modifier.padding(horizontal = 18.dp)
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 18.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.testTag("details_cast_row")
+                        ) {
+                            items(item.cast, key = { it.id }) { member ->
+                                MobileCastCard(member = member)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Similar Playable Content
+            if (similarItems.isNotEmpty()) {
+                item {
+                    MobileRelatedContentRail(
+                        title = stringResource(R.string.details_similar_heading),
+                        items = similarItems,
+                        rowTag = "details_similar_row",
+                        onOpenItem = onOpenRelatedItem
+                    )
+                }
+            }
+
+            // Recommended Playable Content
+            if (recommendedItems.isNotEmpty()) {
+                item {
+                    MobileRelatedContentRail(
+                        title = stringResource(R.string.details_recommendations_heading),
+                        items = recommendedItems,
+                        rowTag = "details_recommendations_row",
+                        onOpenItem = onOpenRelatedItem
+                    )
                 }
             }
 
@@ -543,9 +703,55 @@ fun MobileDetailsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MobileTechnicalInfoCard(
+    item: MediaItem,
+    selectedVariant: MediaVariant?
+) {
+    val badges = buildList {
+        add(selectedVariant?.quality?.shortLabel ?: item.highestQualityLabel)
+        selectedVariant?.formatTag?.takeIf { it.isNotBlank() }?.let { add(it) }
+        add(item.availableLanguagesSummary)
+        item.releaseDateIso?.takeIf { it.isNotBlank() }?.let { add(it) }
+            ?: add(item.year.toString())
+        if (item.durationMinutes > 0) add("${item.durationMinutes} min")
+        add(item.maturityRating)
+        item.voteAverage?.takeIf { it > 0.0 }?.let { score ->
+            add("TMDB ★ ${"%.1f".format(score)}")
+        }
+    }.distinct()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(CinemaSurfaceElevated.copy(alpha = 0.85f))
+            .border(1.dp, CinemaOutline, RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.details_technical_heading),
+            style = MaterialTheme.typography.labelMedium,
+            color = TextMuted
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            badges.forEachIndexed { idx, label ->
+                QualityBadge(label = label, highlighted = idx == 0)
+            }
+        }
+    }
+}
+
 @Composable
 private fun MobileEpisodeRow(
     episode: Episode,
+    fallbackItem: MediaItem,
+    isNextEpisode: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -556,38 +762,80 @@ private fun MobileEpisodeRow(
             .background(CinemaCardSurface)
             .border(1.dp, CinemaOutline, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(14.dp)
+            .padding(12.dp)
             .testTag("episode_card_${episode.id}"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = stringResource(R.string.details_episode_code, episode.seasonNumber, episode.episodeNumber),
-                style = MaterialTheme.typography.labelMedium,
-                color = LumeAmber
-            )
-            Text(
-                text = "${episode.durationMinutes} min",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary
-            )
+            Box(
+                modifier = Modifier
+                    .width(124.dp)
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .border(1.dp, CinemaOutline.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+            ) {
+                CineLumeEpisodeStill(
+                    stillUrl = episode.stillUrl,
+                    fallbackItem = fallbackItem,
+                    contentDescription = episode.title,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (isNextEpisode) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(4.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(LumeTeal)
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.details_next_episode_badge),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = ObsidianBase
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.details_episode_code, episode.seasonNumber, episode.episodeNumber),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = LumeAmber
+                    )
+                    Text(
+                        text = "${episode.durationMinutes} min",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
+                Text(
+                    text = episode.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
-        Text(
-            text = episode.title,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
         Text(
             text = episode.synopsis,
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary,
-            maxLines = 2,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis
         )
         if (episode.progressFraction > 0f) {
@@ -608,3 +856,112 @@ private fun MobileEpisodeRow(
         }
     }
 }
+
+@Composable
+private fun MobileCastCard(member: TmdbCastMember) {
+    Column(
+        modifier = Modifier
+            .width(96.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(CinemaCardSurface)
+            .border(1.dp, CinemaOutline.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+            .padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        CineLumeCastAvatar(
+            name = member.name,
+            profileUrl = member.profileUrl,
+            size = 56.dp
+        )
+        Text(
+            text = member.name,
+            style = MaterialTheme.typography.labelMedium,
+            color = TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+        if (member.character.isNotBlank()) {
+            Text(
+                text = member.character,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun MobileRelatedContentRail(
+    title: String,
+    items: List<MediaItem>,
+    rowTag: String,
+    onOpenItem: (MediaItem) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = TextPrimary,
+            modifier = Modifier.padding(horizontal = 18.dp)
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.testTag(rowTag)
+        ) {
+            items(items, key = { it.id }) { related ->
+                Column(
+                    modifier = Modifier
+                        .width(122.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(CinemaCardSurface)
+                        .border(1.dp, CinemaOutline, RoundedCornerShape(12.dp))
+                        .clickable { onOpenItem(related) }
+                        .testTag("${rowTag}_card_${related.id}")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(2f / 3f)
+                    ) {
+                        CineLumeArtworkSurface(
+                            item = related,
+                            preferBackdrop = false,
+                            contentDescription = stringResource(R.string.cd_poster_art, related.cinemaTitle),
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = related.cinemaTitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = related.rating?.let { "${related.year} • ★ $it" } ?: related.year.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

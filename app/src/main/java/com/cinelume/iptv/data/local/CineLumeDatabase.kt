@@ -16,9 +16,11 @@ import java.util.concurrent.Executors
         FavoriteEntity::class,
         WatchProgressEntity::class,
         WatchHistoryEntity::class,
-        EpgProgramEntity::class
+        EpgProgramEntity::class,
+        TmdbMetadataEntity::class,
+        TmdbSeasonEpisodesEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class CineLumeDatabase : RoomDatabase() {
@@ -59,6 +61,67 @@ abstract class CineLumeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tmdb_metadata` (
+                        `cacheKey` TEXT NOT NULL,
+                        `tmdbId` INTEGER NOT NULL,
+                        `mediaType` TEXT NOT NULL,
+                        `localizedTitle` TEXT,
+                        `originalTitle` TEXT,
+                        `tagline` TEXT,
+                        `synopsis` TEXT,
+                        `year` INTEGER,
+                        `runtimeMinutes` INTEGER,
+                        `maturityRating` TEXT,
+                        `voteAverage` REAL,
+                        `popularity` REAL NOT NULL,
+                        `posterUrl` TEXT,
+                        `backdropUrl` TEXT,
+                        `logoUrl` TEXT,
+                        `genresJson` TEXT NOT NULL,
+                        `castJson` TEXT NOT NULL,
+                        `directorsJson` TEXT NOT NULL,
+                        `trailersJson` TEXT NOT NULL,
+                        `recommendedIdsJson` TEXT NOT NULL,
+                        `similarIdsJson` TEXT NOT NULL,
+                        `releaseDateIso` TEXT,
+                        `languageTag` TEXT NOT NULL,
+                        `fetchedAtMs` INTEGER NOT NULL,
+                        `isMiss` INTEGER NOT NULL,
+                        PRIMARY KEY(`cacheKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_tmdb_metadata_tmdbId` ON `tmdb_metadata` (`tmdbId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_tmdb_metadata_fetchedAtMs` ON `tmdb_metadata` (`fetchedAtMs`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tmdb_season_episodes` (
+                        `seasonCacheKey` TEXT NOT NULL,
+                        `tmdbId` INTEGER NOT NULL,
+                        `seasonNumber` INTEGER NOT NULL,
+                        `languageTag` TEXT NOT NULL,
+                        `episodesJson` TEXT NOT NULL,
+                        `fetchedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`seasonCacheKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_tmdb_season_episodes_tmdbId_seasonNumber` ON `tmdb_season_episodes` (`tmdbId`, `seasonNumber`)"
+                )
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+
         fun getInstance(context: Context): CineLumeDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -69,7 +132,7 @@ abstract class CineLumeDatabase : RoomDatabase() {
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .setQueryExecutor(dbQueryExecutor)
                     .setTransactionExecutor(dbQueryExecutor)
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(*ALL_MIGRATIONS)
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { instance = it }

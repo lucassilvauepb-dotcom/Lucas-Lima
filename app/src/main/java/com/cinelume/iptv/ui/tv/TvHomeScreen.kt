@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Dns
@@ -81,6 +82,7 @@ import com.cinelume.iptv.R
 import com.cinelume.iptv.data.ImagePrefetcher
 import com.cinelume.iptv.domain.model.CatalogSection
 import com.cinelume.iptv.domain.model.CatalogSectionId
+import com.cinelume.iptv.domain.model.GenreCatalogSection
 import com.cinelume.iptv.domain.model.MediaItem
 import com.cinelume.iptv.domain.model.MediaType
 import com.cinelume.iptv.domain.model.SourceType
@@ -89,6 +91,7 @@ import com.cinelume.iptv.player.HeroPreviewUiSnapshot
 import com.cinelume.iptv.player.HeroPreviewVideoSurface
 import com.cinelume.iptv.ui.components.CineLumeArtworkSurface
 import com.cinelume.iptv.ui.components.CineLumeBrandMark
+import com.cinelume.iptv.ui.components.CineLumeTitleLogoOrText
 import com.cinelume.iptv.ui.components.LiveBadge
 import com.cinelume.iptv.ui.components.QualityBadge
 import com.cinelume.iptv.ui.state.CineLumeUiState
@@ -127,6 +130,7 @@ fun TvHomeScreen(
     onOpenHistory: () -> Unit = {},
     onOpenSources: () -> Unit = {},
     onOpenProfiles: () -> Unit = {},
+    onOpenTmdbSettings: () -> Unit = {},
     onSelectCategory: (String?) -> Unit = {},
     onRefreshActiveSource: () -> Unit = {},
     onLoadMoreInSection: (CatalogSectionId) -> Unit = {}
@@ -202,6 +206,7 @@ fun TvHomeScreen(
                 ) {
                     TvHeroSpotlight(
                         item = hero,
+                        logosEnabled = uiState.tmdbSettings.logosEnabled,
                         heroPreviewSnapshot = heroPreviewSnapshot,
                         isDemoSource = isDemoSource,
                         activeProfileName = uiState.activeProfile.name,
@@ -228,7 +233,8 @@ fun TvHomeScreen(
                         onOpenEpg = onOpenEpg,
                         onOpenHistory = onOpenHistory,
                         onOpenSources = onOpenSources,
-                        onOpenProfiles = onOpenProfiles
+                        onOpenProfiles = onOpenProfiles,
+                        onOpenTmdbSettings = onOpenTmdbSettings
                     )
                 }
             } else {
@@ -247,6 +253,7 @@ fun TvHomeScreen(
                     onOpenHistory = onOpenHistory,
                     onOpenSources = onOpenSources,
                     onOpenProfiles = onOpenProfiles,
+                    onOpenTmdbSettings = onOpenTmdbSettings,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 44.dp, vertical = 14.dp)
@@ -326,6 +333,35 @@ fun TvHomeScreen(
                             onLoadMore = { onLoadMoreInSection(section.id) }
                         )
                     }
+
+                    if (uiState.genreSections.isNotEmpty()) {
+                        items(
+                            items = uiState.genreSections,
+                            key = { "genre_${it.genre}" },
+                            contentType = { "genre_rail" }
+                        ) { genreSection ->
+                            TvGenreRail(
+                                genreSection = genreSection,
+                                postersOnlyMode = uiState.postersOnlyMode,
+                                onCardFocused = { item, index ->
+                                    val fallbackSection = if (item.mediaType == MediaType.SERIES) {
+                                        CatalogSectionId.SERIES
+                                    } else {
+                                        CatalogSectionId.MOVIES
+                                    }
+                                    onCardFocused(fallbackSection, item, index)
+                                },
+                                onCardClick = { item, index ->
+                                    val fallbackSection = if (item.mediaType == MediaType.SERIES) {
+                                        CatalogSectionId.SERIES
+                                    } else {
+                                        CatalogSectionId.MOVIES
+                                    }
+                                    onOpenDetails(item, fallbackSection, index)
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -335,6 +371,7 @@ fun TvHomeScreen(
 @Composable
 private fun TvHeroSpotlight(
     item: MediaItem,
+    logosEnabled: Boolean,
     heroPreviewSnapshot: HeroPreviewUiSnapshot,
     isDemoSource: Boolean,
     activeProfileName: String,
@@ -351,7 +388,8 @@ private fun TvHeroSpotlight(
     onOpenEpg: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenSources: () -> Unit,
-    onOpenProfiles: () -> Unit
+    onOpenProfiles: () -> Unit,
+    onOpenTmdbSettings: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -449,6 +487,7 @@ private fun TvHeroSpotlight(
             onOpenHistory = onOpenHistory,
             onOpenSources = onOpenSources,
             onOpenProfiles = onOpenProfiles,
+            onOpenTmdbSettings = onOpenTmdbSettings,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
@@ -481,27 +520,32 @@ private fun TvHeroSpotlight(
                 } else {
                     QualityBadge(label = item.highestQualityLabel, highlighted = true)
                     QualityBadge(label = item.year.toString())
+                    if (item.durationMinutes > 0) {
+                        QualityBadge(label = formatRuntimeLabel(item.durationMinutes))
+                    }
+                    item.rating?.takeIf { it.isNotBlank() }?.let { score ->
+                        QualityBadge(label = "★ $score", highlighted = true)
+                    }
                     QualityBadge(label = item.maturityRating)
-                    if (item.mediaType == MediaType.MOVIE) {
-                        QualityBadge(label = item.availableLanguagesSummary)
-                    } else if (item.mediaType == MediaType.SERIES) {
+                    if (item.mediaType == MediaType.SERIES && item.seasons.isNotEmpty()) {
                         QualityBadge(label = "${item.seasons.size} Temp.")
                     }
                 }
             }
 
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.displayMedium.copy(
+            CineLumeTitleLogoOrText(
+                item = item,
+                logosEnabled = logosEnabled,
+                textStyle = MaterialTheme.typography.displayMedium.copy(
                     shadow = Shadow(
                         color = ObsidianBase.copy(alpha = 0.85f),
                         offset = Offset(0f, 2f),
                         blurRadius = 8f
                     )
                 ),
-                color = TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                maxLogoWidth = 300.dp,
+                maxLogoHeight = 76.dp,
+                maxTextLines = 1,
                 modifier = Modifier.testTag("tv_hero_title")
             )
 
@@ -808,7 +852,7 @@ private fun TvMediaCard(
         if (!postersOnlyMode) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = item.title,
+                text = item.cinemaTitle,
                 style = MaterialTheme.typography.titleSmall.copy(
                     fontWeight = if (isAnchor) FontWeight.Bold else FontWeight.SemiBold
                 ),
@@ -836,6 +880,76 @@ private fun TvMediaCard(
             }
         }
     }
+}
+
+@Composable
+private fun TvGenreRail(
+    genreSection: GenreCatalogSection,
+    postersOnlyMode: Boolean,
+    onCardFocused: (MediaItem, Int) -> Unit,
+    onCardClick: (MediaItem, Int) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("rail_genre_${genreSection.genre.lowercase()}")
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(16.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(LumeTeal)
+            )
+            Text(
+                text = genreSection.genre,
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary.copy(alpha = 0.92f)
+            )
+            Text(
+                text = genreSection.totalCount.toString(),
+                style = MaterialTheme.typography.labelMedium,
+                color = TextMuted
+            )
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 48.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            itemsIndexed(
+                items = genreSection.items,
+                key = { _, item -> "genre:${genreSection.genre}:${item.id}" },
+                contentType = { _, item -> item.mediaType }
+            ) { index, item ->
+                val requester = remember { FocusRequester() }
+                TvMediaCard(
+                    item = item,
+                    sectionId = if (item.mediaType == MediaType.SERIES) CatalogSectionId.SERIES else CatalogSectionId.MOVIES,
+                    isWide = false,
+                    postersOnlyMode = postersOnlyMode,
+                    isAnchor = false,
+                    focusRequester = requester,
+                    onFocused = { onCardFocused(item, index) },
+                    onClick = { onCardClick(item, index) }
+                )
+            }
+        }
+    }
+}
+
+private fun formatRuntimeLabel(minutes: Int): String {
+    if (minutes <= 0) return ""
+    val hours = minutes / 60
+    val rem = minutes % 60
+    return if (hours > 0 && rem > 0) "${hours}h ${rem}m"
+    else if (hours > 0) "${hours}h"
+    else "$minutes min"
 }
 
 @Composable
@@ -893,6 +1007,7 @@ private fun TvTopHeaderBar(
     onOpenHistory: () -> Unit,
     onOpenSources: () -> Unit,
     onOpenProfiles: () -> Unit,
+    onOpenTmdbSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -925,7 +1040,6 @@ private fun TvTopHeaderBar(
                         text = when (syncBanner) {
                             SyncBannerState.Syncing -> stringResource(R.string.sync_refreshing)
                             is SyncBannerState.PreservedCache -> syncBanner.reason
-                            else -> ""
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary,
@@ -969,6 +1083,13 @@ private fun TvTopHeaderBar(
                 label = stringResource(R.string.nav_sources),
                 testTag = "tv_nav_sources_button",
                 onClick = onOpenSources
+            )
+            TvTopNavButton(
+                icon = Icons.Rounded.AutoAwesome,
+                label = null,
+                contentDescription = stringResource(R.string.nav_tmdb_settings),
+                testTag = "tv_nav_tmdb_settings_button",
+                onClick = onOpenTmdbSettings
             )
             TvTopNavButton(
                 icon = Icons.Rounded.Person,

@@ -2,6 +2,9 @@ package com.cinelume.iptv.ui
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -49,6 +52,7 @@ import com.cinelume.iptv.ui.screens.HistoryScreen
 import com.cinelume.iptv.ui.screens.OnboardingScreen
 import com.cinelume.iptv.ui.screens.ProfilesScreen
 import com.cinelume.iptv.ui.screens.SourcesScreen
+import com.cinelume.iptv.ui.screens.TmdbSettingsScreen
 import com.cinelume.iptv.ui.screens.TvSearchScreen
 import com.cinelume.iptv.ui.state.CineLumeDestination
 import com.cinelume.iptv.ui.state.CineLumeViewModel
@@ -205,6 +209,7 @@ fun CineLumeApp(
                                     onOpenHistory = { viewModel.openDestination(CineLumeDestination.History) },
                                     onOpenSources = { viewModel.openDestination(CineLumeDestination.Sources) },
                                     onOpenProfiles = { viewModel.openDestination(CineLumeDestination.Profiles) },
+                                    onOpenTmdbSettings = { viewModel.openDestination(CineLumeDestination.TmdbSettings) },
                                     onSelectCategory = viewModel::selectCategory,
                                     onRefreshActiveSource = viewModel::refreshActiveSource,
                                     onLoadMoreInSection = viewModel::loadMoreInSection
@@ -234,6 +239,7 @@ fun CineLumeApp(
                                     onOpenHistory = { viewModel.openDestination(CineLumeDestination.History) },
                                     onOpenSources = { viewModel.openDestination(CineLumeDestination.Sources) },
                                     onOpenProfiles = { viewModel.openDestination(CineLumeDestination.Profiles) },
+                                    onOpenTmdbSettings = { viewModel.openDestination(CineLumeDestination.TmdbSettings) },
                                     onSelectCategory = viewModel::selectCategory,
                                     onRefreshActiveSource = viewModel::refreshActiveSource,
                                     onLoadMoreInSection = viewModel::loadMoreInSection
@@ -247,6 +253,25 @@ fun CineLumeApp(
                             if (item != null) {
                                 val isLoadingEpisodes = item.id in uiState.loadingSeriesIds
                                 val episodesLoadError = uiState.seriesEpisodeErrors[item.id]
+                                val (similarItems, recommendedItems) = remember(item, uiState.allItems) {
+                                    CineLumeViewModel.computeRelatedItems(item, uiState.allItems)
+                                }
+                                val launchOfficialTrailer: (com.cinelume.iptv.domain.model.TmdbTrailer) -> Unit = { trailer ->
+                                    heroPreviewCoordinator.deactivateAndRelease()
+                                    val trailerIntent = Intent(Intent.ACTION_VIEW, Uri.parse(trailer.externalUrl)).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    val launched = runCatching {
+                                        context.startActivity(trailerIntent)
+                                    }.isSuccess
+                                    if (!launched) {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.details_trailer_unavailable),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
                                 if (isTv) {
                                     TvDetailsScreen(
                                         item = item,
@@ -263,7 +288,17 @@ fun CineLumeApp(
                                         onBack = { viewModel.navigateBack() },
                                         isLoadingEpisodes = isLoadingEpisodes,
                                         episodesLoadError = episodesLoadError,
-                                        onRetryLoadEpisodes = { viewModel.loadSeriesEpisodesIfNeeded(item.id) }
+                                        onRetryLoadEpisodes = { viewModel.loadSeriesEpisodesIfNeeded(item.id) },
+                                        logosEnabled = uiState.tmdbSettings.logosEnabled,
+                                        trailersEnabled = uiState.tmdbSettings.trailersEnabled,
+                                        castEnabled = uiState.tmdbSettings.castEnabled,
+                                        similarItems = similarItems,
+                                        recommendedItems = recommendedItems,
+                                        onWatchTrailer = launchOfficialTrailer,
+                                        onOpenRelatedItem = { related -> viewModel.openDetails(related.id) },
+                                        onSeasonSelected = { seasonNum ->
+                                            viewModel.loadTmdbSeasonMetadataIfNeeded(item.id, seasonNum)
+                                        }
                                     )
                                 } else {
                                     MobileDetailsScreen(
@@ -281,7 +316,17 @@ fun CineLumeApp(
                                         onBack = { viewModel.navigateBack() },
                                         isLoadingEpisodes = isLoadingEpisodes,
                                         episodesLoadError = episodesLoadError,
-                                        onRetryLoadEpisodes = { viewModel.loadSeriesEpisodesIfNeeded(item.id) }
+                                        onRetryLoadEpisodes = { viewModel.loadSeriesEpisodesIfNeeded(item.id) },
+                                        logosEnabled = uiState.tmdbSettings.logosEnabled,
+                                        trailersEnabled = uiState.tmdbSettings.trailersEnabled,
+                                        castEnabled = uiState.tmdbSettings.castEnabled,
+                                        similarItems = similarItems,
+                                        recommendedItems = recommendedItems,
+                                        onWatchTrailer = launchOfficialTrailer,
+                                        onOpenRelatedItem = { related -> viewModel.openDetails(related.id) },
+                                        onSeasonSelected = { seasonNum ->
+                                            viewModel.loadTmdbSeasonMetadataIfNeeded(item.id, seasonNum)
+                                        }
                                     )
                                 }
                             } else {
@@ -373,6 +418,30 @@ fun CineLumeApp(
                                     }
                                     viewModel.openDetails(item.id, sectionId, 0)
                                 },
+                                onBack = { viewModel.navigateBack() }
+                            )
+                        }
+
+                        CineLumeDestination.TmdbSettings -> {
+                            TmdbSettingsScreen(
+                                settings = uiState.tmdbSettings,
+                                cacheStats = uiState.tmdbCacheStats,
+                                diagnostic = uiState.tmdbDiagnostic,
+                                isSyncing = uiState.isTmdbSyncing,
+                                isTestingConnection = uiState.isTmdbTestingConnection,
+                                statusMessage = uiState.tmdbStatusMessage,
+                                isTv = isTv,
+                                onSetEnabled = viewModel::setTmdbEnabled,
+                                onSaveCredential = viewModel::saveTmdbCredential,
+                                onClearCredential = viewModel::clearTmdbCredential,
+                                onSelectLanguage = viewModel::setTmdbPreferredLanguage,
+                                onSelectQuality = viewModel::setTmdbImageQuality,
+                                onSetLogosEnabled = viewModel::setTmdbLogosEnabled,
+                                onSetTrailersEnabled = viewModel::setTmdbTrailersEnabled,
+                                onSetCastEnabled = viewModel::setTmdbCastEnabled,
+                                onRefreshMetadata = viewModel::refreshTmdbMetadataNow,
+                                onClearTmdbCache = viewModel::clearTmdbCacheOnly,
+                                onTestConnection = viewModel::testTmdbConnection,
                                 onBack = { viewModel.navigateBack() }
                             )
                         }

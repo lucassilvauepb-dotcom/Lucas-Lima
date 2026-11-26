@@ -18,4 +18,5 @@ sealed interface CineLumeDestination {
     data object EpgGuide : CineLumeDestination
     data object History : CineLumeDestination
     data object TvSearch : CineLumeDestination
+    data object TmdbSettings : CineLumeDestination
 }

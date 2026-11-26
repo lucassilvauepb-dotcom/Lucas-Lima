@@ -159,4 +159,53 @@
     <string name="home_empty_category_subtitle">Nenhum título encontrado na categoria \"%1$s\".</string>
     <string name="action_clear_category">Mostrar todas as categorias</string>
     <string name="home_loading_cache">Preparando catálogo em cache…</string>
+
+    <!-- Stage 6: TMDB & Premium Cinema Experience -->
+    <string name="section_trending_movies">Filmes em alta</string>
+    <string name="section_featured_series">Séries em destaque</string>
+    <string name="section_new_releases">Lançamentos disponíveis</string>
+    <string name="section_recommended_for_you">Recomendados para você</string>
+    <string name="section_genre_rail">%1$s</string>
+
+    <string name="action_watch_trailer">Assistir trailer</string>
+    <string name="details_cast_heading">Elenco principal</string>
+    <string name="details_directors_label">Direção: %1$s</string>
+    <string name="details_creators_label">Criação: %1$s</string>
+    <string name="details_original_title_label">Título original: %1$s</string>
+    <string name="details_technical_heading">Informações técnicas</string>
+    <string name="details_similar_heading">Conteúdos semelhantes</string>
+    <string name="details_recommendations_heading">Recomendações para você</string>
+    <string name="details_next_episode_badge">Próximo episódio</string>
+    <string name="details_trailer_unavailable">Nenhum aplicativo compatível encontrado para abrir o trailer oficial.</string>
+
+    <string name="nav_tmdb_settings">TMDB</string>
+    <string name="tmdb_settings_title">TMDB e Experiência Cinema</string>
+    <string name="tmdb_settings_subtitle">Enriqueça pôsteres, backdrops, logotipos, elenco, sinopses e trailers oficiais sem alterar os nomes ou links originais das suas fontes IPTV.</string>
+    <string name="tmdb_enable_title">Ativar integração com TMDB</string>
+    <string name="tmdb_enable_desc">Atualiza metadados oficiais em segundo plano para filmes e séries disponíveis nas suas listas.</string>
+    <string name="tmdb_credential_heading">Credencial da API do TMDB</string>
+    <string name="tmdb_credential_hint">API Key (v3) ou Token Bearer (v4)</string>
+    <string name="tmdb_credential_configured">Credencial configurada (%1$s)</string>
+    <string name="tmdb_credential_not_configured">Nenhuma credencial configurada (modo IPTV padrão)</string>
+    <string name="tmdb_credential_save">Salvar credencial</string>
+    <string name="tmdb_credential_clear">Remover</string>
+    <string name="tmdb_language_heading">Idioma preferido</string>
+    <string name="tmdb_quality_heading">Qualidade das imagens</string>
+    <string name="tmdb_quality_economy">Econômica</string>
+    <string name="tmdb_quality_balanced">Equilibrada (TCL P7K)</string>
+    <string name="tmdb_quality_high">Alta definição</string>
+    <string name="tmdb_logos_title">Logotipos oficiais nos títulos</string>
+    <string name="tmdb_logos_desc">Exibe a marca gráfica oficial no destaque e nos detalhes com fallback automático para texto.</string>
+    <string name="tmdb_trailers_title">Trailers oficiais</string>
+    <string name="tmdb_trailers_desc">Disponibiliza trailers oficiais encontrados no TMDB pelo mecanismo autorizado do sistema.</string>
+    <string name="tmdb_cast_title">Elenco e direção</string>
+    <string name="tmdb_cast_desc">Mostra fotografias do elenco principal e créditos de direção na tela de detalhes.</string>
+    <string name="tmdb_actions_heading">Cache e Diagnóstico</string>
+    <string name="tmdb_refresh_metadata">Atualizar metadados agora</string>
+    <string name="tmdb_clear_cache">Limpar somente cache do TMDB</string>
+    <string name="tmdb_test_connection">Testar conexão</string>
+    <string name="tmdb_diagnostics_heading">Diagnóstico de conexão</string>
+    <string name="tmdb_cache_stats">%1$d entradas em cache • %2$d enriquecidas</string>
+    <string name="tmdb_cache_cleared_msg">Somente o cache do TMDB foi limpo. Fontes IPTV, favoritos e progresso continuam intactos.</string>
+    <string name="tmdb_attribution_notice">Este produto usa a API do TMDB, mas não é endossado ou certificado pelo TMDB.</string>
 </resources>

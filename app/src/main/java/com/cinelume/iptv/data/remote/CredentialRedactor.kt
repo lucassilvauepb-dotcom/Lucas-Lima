@@ -10,7 +10,10 @@ import java.util.Locale
 object CredentialRedactor {
 
     private val querySecretRegex = Regex(
-        pattern = "(?i)([?&](?:username|user|password|pass|token|key|auth|secret)=)([^&\\s]+)"
+        pattern = "(?i)([?&](?:username|user|password|pass|token|key|api_key|auth|secret)=)([^&\\s]+)"
+    )
+    private val bearerHeaderRegex = Regex(
+        pattern = "(?i)(Bearer\\s+)([A-Za-z0-9._~+/=-]+)"
     )
     private val userInfoRegex = Regex(
         pattern = "(https?://)([^/@\\s]+)@"
@@ -24,6 +27,7 @@ object CredentialRedactor {
         var sanitized = raw
             .replace(userInfoRegex, "$1[REDACTED]@")
             .replace(querySecretRegex, "$1[REDACTED]")
+            .replace(bearerHeaderRegex, "$1[REDACTED]")
             .replace(xtreamStreamPathRegex, "$1[REDACTED]/[REDACTED]$4")
         for (secret in sensitiveValues) {
             if (secret.length >= 2) {

@@ -38,7 +38,8 @@ data class Episode(
     val durationMinutes: Int,
     val streamUrl: String,
     val progressMs: Long = 0L,
-    val totalDurationMs: Long = durationMinutes * 60_000L
+    val totalDurationMs: Long = durationMinutes * 60_000L,
+    val stillUrl: String? = null
 ) {
     val progressFraction: Float
         get() = if (totalDurationMs > 0L) {
@@ -91,8 +92,24 @@ data class MediaItem(
     val lastWatchedEpisodeId: String? = null,
     val lastWatchedTimestampMs: Long = 0L,
     val xtreamSeriesId: String? = null,
-    val rating: String? = null
+    val rating: String? = null,
+    val localizedTitle: String? = null,
+    val originalTitle: String? = null,
+    val logoUrl: String? = null,
+    val tmdbId: Int? = null,
+    val voteAverage: Double? = null,
+    val popularityScore: Double = 0.0,
+    val releaseDateIso: String? = null,
+    val directors: List<String> = emptyList(),
+    val cast: List<TmdbCastMember> = emptyList(),
+    val trailers: List<TmdbTrailer> = emptyList(),
+    val recommendedTmdbIds: List<Int> = emptyList(),
+    val similarTmdbIds: List<Int> = emptyList(),
+    val isTmdbEnriched: Boolean = false
 ) {
+    val cinemaTitle: String
+        get() = localizedTitle?.takeIf { it.isNotBlank() } ?: title
+
     val defaultVariant: MediaVariant?
         get() = variants.firstOrNull()
 
@@ -105,6 +122,9 @@ data class MediaItem(
             .joinToString(" / ")
             .ifEmpty { "PT-BR" }
 
+    val primaryTrailer: TmdbTrailer?
+        get() = trailers.firstOrNull()
+
     val activeEpisode: Episode?
         get() {
             if (mediaType != MediaType.SERIES) return null
@@ -114,6 +134,15 @@ data class MediaItem(
                 allEpisodes.find { it.id == lastWatchedEpisodeId }?.let { return it }
             }
             return allEpisodes.firstOrNull { it.hasProgress } ?: allEpisodes.first()
+        }
+
+    val nextEpisodeAfterActive: Episode?
+        get() {
+            if (mediaType != MediaType.SERIES) return null
+            val allEpisodes = seasons.flatMap { it.episodes }
+            val current = activeEpisode ?: return null
+            val idx = allEpisodes.indexOfFirst { it.id == current.id }
+            return if (idx >= 0 && idx + 1 < allEpisodes.size) allEpisodes[idx + 1] else null
         }
 
     val progressFraction: Float
@@ -148,6 +177,10 @@ enum class CatalogSectionId(@StringRes val titleRes: Int, val isWideLayout: Bool
     MY_LIST(R.string.section_my_list, isWideLayout = false),
     MOVIES(R.string.section_movies, isWideLayout = false),
     SERIES(R.string.section_series, isWideLayout = false),
+    TRENDING_MOVIES(R.string.section_trending_movies, isWideLayout = false),
+    FEATURED_SERIES(R.string.section_featured_series, isWideLayout = false),
+    NEW_RELEASES(R.string.section_new_releases, isWideLayout = false),
+    RECOMMENDED_FOR_YOU(R.string.section_recommended_for_you, isWideLayout = false),
     RECENTLY_ADDED(R.string.section_recently_added, isWideLayout = false),
     LIVE_TV(R.string.section_live_tv, isWideLayout = true);
 

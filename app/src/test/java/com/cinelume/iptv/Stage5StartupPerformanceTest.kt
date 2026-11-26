@@ -183,7 +183,7 @@ class Stage5StartupPerformanceTest {
         v3Helper.close()
 
         val db = Room.databaseBuilder(context, CineLumeDatabase::class.java, dbName)
-            .addMigrations(CineLumeDatabase.MIGRATION_2_3, CineLumeDatabase.MIGRATION_3_4)
+            .addMigrations(*CineLumeDatabase.ALL_MIGRATIONS)
             .allowMainThreadQueries()
             .build()
 

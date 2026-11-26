@@ -70,6 +70,9 @@ object ImagePrefetcher {
 
         heroItem?.let { hero ->
             enqueueIfNeeded(hero.backdropUrl ?: hero.posterUrl, HERO_WIDTH_PX, HERO_HEIGHT_PX)
+            hero.logoUrl?.let { logo ->
+                enqueueIfNeeded(logo, 500, 180)
+            }
         }
 
         // Prioritize Continue Watching and My List before general rails
@@ -78,7 +81,9 @@ object ImagePrefetcher {
                 when (section.id) {
                     CatalogSectionId.CONTINUE_WATCHING -> 0
                     CatalogSectionId.MY_LIST -> 1
-                    else -> 2
+                    CatalogSectionId.TRENDING_MOVIES -> 2
+                    CatalogSectionId.FEATURED_SERIES -> 3
+                    else -> 4
                 }
             }
             .take(maxRails)

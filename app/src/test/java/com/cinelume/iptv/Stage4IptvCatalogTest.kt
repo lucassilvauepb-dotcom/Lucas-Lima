@@ -249,9 +249,9 @@ class Stage4IptvCatalogTest {
         v2Helper.writableDatabase.close()
         v2Helper.close()
 
-        // 2. Open with Room v4 + MIGRATION_2_3 + MIGRATION_3_4
+        // 2. Open with Room v5 + MIGRATION_2_3 + MIGRATION_3_4 + MIGRATION_4_5
         val db = Room.databaseBuilder(context, CineLumeDatabase::class.java, dbName)
-            .addMigrations(CineLumeDatabase.MIGRATION_2_3, CineLumeDatabase.MIGRATION_3_4)
+            .addMigrations(*CineLumeDatabase.ALL_MIGRATIONS)
             .allowMainThreadQueries()
             .build()
 

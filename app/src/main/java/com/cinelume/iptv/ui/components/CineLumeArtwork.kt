@@ -40,6 +40,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -428,3 +432,189 @@ fun LiveBadge(
         )
     }
 }
+
+@Composable
+fun CineLumeTitleLogoOrText(
+    item: MediaItem,
+    logosEnabled: Boolean,
+    textStyle: TextStyle,
+    modifier: Modifier = Modifier,
+    maxLogoWidth: Dp = 320.dp,
+    maxLogoHeight: Dp = 84.dp,
+    maxTextLines: Int = 2
+) {
+    val logoUrl = if (logosEnabled) item.logoUrl?.takeIf { it.isNotBlank() } else null
+    if (logoUrl != null) {
+        val context = LocalContext.current
+        val density = LocalDensity.current
+        val widthPx = with(density) { maxLogoWidth.roundToPx().coerceIn(120, 960) }
+        val heightPx = with(density) { maxLogoHeight.roundToPx().coerceIn(48, 360) }
+        val request = remember(context, logoUrl, widthPx, heightPx) {
+            ImageRequest.Builder(context)
+                .data(logoUrl)
+                .size(widthPx, heightPx)
+                .scale(Scale.FIT)
+                .precision(Precision.INEXACT)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .crossfade(180)
+                .build()
+        }
+        SubcomposeAsyncImage(
+            model = request,
+            contentDescription = item.cinemaTitle,
+            contentScale = ContentScale.Fit,
+            alignment = Alignment.CenterStart,
+            modifier = modifier
+                .widthIn(max = maxLogoWidth)
+                .heightIn(max = maxLogoHeight),
+            loading = {
+                Text(
+                    text = item.cinemaTitle,
+                    style = textStyle,
+                    color = TextPrimary,
+                    maxLines = maxTextLines,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            error = {
+                Text(
+                    text = item.cinemaTitle,
+                    style = textStyle,
+                    color = TextPrimary,
+                    maxLines = maxTextLines,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        )
+    } else {
+        Text(
+            text = item.cinemaTitle,
+            style = textStyle,
+            color = TextPrimary,
+            maxLines = maxTextLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = modifier
+        )
+    }
+}
+
+@Composable
+fun CineLumeCastAvatar(
+    name: String,
+    profileUrl: String?,
+    modifier: Modifier = Modifier,
+    size: Dp = 64.dp
+) {
+    val initials = remember(name) {
+        name.trim().split(' ')
+            .filter { it.isNotBlank() }
+            .take(2)
+            .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+            .joinToString("")
+            .ifBlank { "?" }
+    }
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(LumeAmber.copy(alpha = 0.14f))
+            .border(1.dp, LumeAmber.copy(alpha = 0.4f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (!profileUrl.isNullOrBlank()) {
+            val context = LocalContext.current
+            val density = LocalDensity.current
+            val px = with(density) { size.roundToPx().coerceIn(64, 320) }
+            val request = remember(context, profileUrl, px) {
+                ImageRequest.Builder(context)
+                    .data(profileUrl)
+                    .size(px, px)
+                    .scale(Scale.FILL)
+                    .precision(Precision.INEXACT)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .crossfade(160)
+                    .build()
+            }
+            SubcomposeAsyncImage(
+                model = request,
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                loading = {
+                    Text(
+                        text = initials,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = LumeAmber
+                    )
+                },
+                error = {
+                    Text(
+                        text = initials,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = LumeAmber
+                    )
+                }
+            )
+        } else {
+            Text(
+                text = initials,
+                style = MaterialTheme.typography.titleSmall,
+                color = LumeAmber
+            )
+        }
+    }
+}
+
+@Composable
+fun CineLumeEpisodeStill(
+    stillUrl: String?,
+    fallbackItem: MediaItem,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    if (!stillUrl.isNullOrBlank()) {
+        val context = LocalContext.current
+        val request = remember(context, stillUrl) {
+            ImageRequest.Builder(context)
+                .data(stillUrl)
+                .size(480, 270)
+                .scale(Scale.FILL)
+                .precision(Precision.INEXACT)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .crossfade(180)
+                .build()
+        }
+        SubcomposeAsyncImage(
+            model = request,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+            loading = {
+                ProgressiveArtworkPlaceholder(
+                    palette = fallbackItem.artPalette,
+                    isWide = true,
+                    modifier = Modifier.fillMaxSize()
+                )
+            },
+            error = {
+                CineLumeArtworkSurface(
+                    item = fallbackItem,
+                    preferBackdrop = true,
+                    contentDescription = contentDescription,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        )
+    } else {
+        CineLumeArtworkSurface(
+            item = fallbackItem,
+            preferBackdrop = true,
+            contentDescription = contentDescription,
+            modifier = modifier
+        )
+    }
+}
+

@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dns
@@ -86,6 +87,7 @@ import com.cinelume.iptv.R
 import com.cinelume.iptv.data.ImagePrefetcher
 import com.cinelume.iptv.domain.model.CatalogSection
 import com.cinelume.iptv.domain.model.CatalogSectionId
+import com.cinelume.iptv.domain.model.GenreCatalogSection
 import com.cinelume.iptv.domain.model.MediaItem
 import com.cinelume.iptv.domain.model.MediaType
 import com.cinelume.iptv.domain.model.MobileCatalogFilter
@@ -95,6 +97,7 @@ import com.cinelume.iptv.player.HeroPreviewUiSnapshot
 import com.cinelume.iptv.player.HeroPreviewVideoSurface
 import com.cinelume.iptv.ui.components.CineLumeArtworkSurface
 import com.cinelume.iptv.ui.components.CineLumeBrandMark
+import com.cinelume.iptv.ui.components.CineLumeTitleLogoOrText
 import com.cinelume.iptv.ui.components.LiveBadge
 import com.cinelume.iptv.ui.components.QualityBadge
 import com.cinelume.iptv.ui.state.CineLumeUiState
@@ -128,6 +131,7 @@ fun MobileHomeScreen(
     onOpenHistory: () -> Unit = {},
     onOpenSources: () -> Unit = {},
     onOpenProfiles: () -> Unit = {},
+    onOpenTmdbSettings: () -> Unit = {},
     onSelectCategory: (String?) -> Unit = {},
     onRefreshActiveSource: () -> Unit = {},
     onLoadMoreInSection: (CatalogSectionId) -> Unit = {}
@@ -217,6 +221,18 @@ fun MobileHomeScreen(
                             )
                         }
                         IconButton(
+                            onClick = onOpenTmdbSettings,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("mobile_nav_tmdb_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = stringResource(R.string.nav_tmdb_settings),
+                                tint = LumeAmber
+                            )
+                        }
+                        IconButton(
                             onClick = onOpenProfiles,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -279,7 +295,6 @@ fun MobileHomeScreen(
                             text = when (uiState.syncBanner) {
                                 SyncBannerState.Syncing -> stringResource(R.string.sync_refreshing)
                                 is SyncBannerState.PreservedCache -> uiState.syncBanner.reason
-                                else -> ""
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary,
@@ -469,6 +484,7 @@ fun MobileHomeScreen(
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 MobileHeroCard(
                                     item = hero,
+                                    logosEnabled = uiState.tmdbSettings.logosEnabled,
                                     heroPreviewSnapshot = heroPreviewSnapshot,
                                     onPlay = {
                                         val anchor = uiState.lastFocusAnchor
@@ -586,6 +602,35 @@ fun MobileHomeScreen(
                                 onLoadMore = { onLoadMoreInSection(section.id) }
                             )
                         }
+
+                        if (uiState.genreSections.isNotEmpty()) {
+                            items(
+                                items = uiState.genreSections,
+                                key = { "genre_${it.genre}" },
+                                contentType = { "genre_rail" }
+                            ) { genreSection ->
+                                MobileGenreRail(
+                                    genreSection = genreSection,
+                                    postersOnlyMode = uiState.postersOnlyMode,
+                                    onCardFocused = { item, index ->
+                                        val fallbackSection = if (item.mediaType == MediaType.SERIES) {
+                                            CatalogSectionId.SERIES
+                                        } else {
+                                            CatalogSectionId.MOVIES
+                                        }
+                                        onCardFocused(fallbackSection, item, index)
+                                    },
+                                    onCardClick = { item, index ->
+                                        val fallbackSection = if (item.mediaType == MediaType.SERIES) {
+                                            CatalogSectionId.SERIES
+                                        } else {
+                                            CatalogSectionId.MOVIES
+                                        }
+                                        onOpenDetails(item, fallbackSection, index)
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -665,6 +710,7 @@ private fun MobileEmptyCatalogCard(
 @Composable
 private fun MobileHeroCard(
     item: MediaItem,
+    logosEnabled: Boolean,
     heroPreviewSnapshot: HeroPreviewUiSnapshot,
     onPlay: () -> Unit,
     onDetails: () -> Unit,
@@ -753,25 +799,32 @@ private fun MobileHeroCard(
                 } else {
                     QualityBadge(label = item.highestQualityLabel, highlighted = true)
                     QualityBadge(label = item.year.toString())
+                    if (item.durationMinutes > 0) {
+                        QualityBadge(label = formatMobileRuntime(item.durationMinutes))
+                    }
+                    item.rating?.takeIf { it.isNotBlank() }?.let { score ->
+                        QualityBadge(label = "★ $score", highlighted = true)
+                    }
                     QualityBadge(label = item.maturityRating)
-                    if (item.mediaType == MediaType.SERIES) {
+                    if (item.mediaType == MediaType.SERIES && item.seasons.isNotEmpty()) {
                         QualityBadge(label = "${item.seasons.size} Temp.")
                     }
                 }
             }
 
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.headlineMedium.copy(
+            CineLumeTitleLogoOrText(
+                item = item,
+                logosEnabled = logosEnabled,
+                textStyle = MaterialTheme.typography.headlineMedium.copy(
                     shadow = Shadow(
                         color = ObsidianBase.copy(alpha = 0.85f),
                         offset = Offset(0f, 1.5f),
                         blurRadius = 6f
                     )
                 ),
-                color = TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                maxLogoWidth = 240.dp,
+                maxLogoHeight = 60.dp,
+                maxTextLines = 1,
                 modifier = Modifier.testTag("mobile_hero_title")
             )
 
@@ -1040,7 +1093,7 @@ private fun MobileMediaCard(
         if (!postersOnlyMode) {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = item.title,
+                text = item.cinemaTitle,
                 style = MaterialTheme.typography.titleSmall.copy(
                     fontWeight = if (isAnchored) FontWeight.Bold else FontWeight.SemiBold
                 ),
@@ -1161,7 +1214,7 @@ private fun MobileSearchResultsList(
                         )
                     }
                     Text(
-                        text = item.title,
+                        text = item.cinemaTitle,
                         style = MaterialTheme.typography.titleMedium,
                         color = TextPrimary,
                         maxLines = 1,
@@ -1190,3 +1243,75 @@ private fun MobileSearchResultsList(
         }
     }
 }
+
+@Composable
+private fun MobileGenreRail(
+    genreSection: GenreCatalogSection,
+    postersOnlyMode: Boolean,
+    onCardFocused: (MediaItem, Int) -> Unit,
+    onCardClick: (MediaItem, Int) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("rail_genre_${genreSection.genre.lowercase()}"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(15.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(LumeTeal)
+            )
+            Text(
+                text = genreSection.genre,
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary
+            )
+            Text(
+                text = genreSection.totalCount.toString(),
+                style = MaterialTheme.typography.labelMedium,
+                color = TextMuted
+            )
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            itemsIndexed(
+                items = genreSection.items,
+                key = { _, item -> "genre:${genreSection.genre}:${item.id}" },
+                contentType = { _, item -> item.mediaType }
+            ) { index, item ->
+                val requester = remember { FocusRequester() }
+                MobileMediaCard(
+                    item = item,
+                    sectionId = if (item.mediaType == MediaType.SERIES) CatalogSectionId.SERIES else CatalogSectionId.MOVIES,
+                    isWide = false,
+                    postersOnlyMode = postersOnlyMode,
+                    isAnchored = false,
+                    focusRequester = requester,
+                    onFocused = { onCardFocused(item, index) },
+                    onClick = { onCardClick(item, index) }
+                )
+            }
+        }
+    }
+}
+
+private fun formatMobileRuntime(minutes: Int): String {
+    if (minutes <= 0) return ""
+    val h = minutes / 60
+    val m = minutes % 60
+    return if (h > 0 && m > 0) "${h}h ${m}m"
+    else if (h > 0) "${h}h"
+    else "$minutes min"
+}
+

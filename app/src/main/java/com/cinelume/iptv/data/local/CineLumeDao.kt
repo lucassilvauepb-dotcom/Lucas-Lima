@@ -169,4 +169,44 @@ interface CineLumeDao {
         clearHistoryForProfile(profileId)
         deleteProfile(profileId)
     }
+
+    // --- Stage 6: TMDB Persistent Cache ---
+    @Query("SELECT * FROM tmdb_metadata")
+    fun observeAllTmdbMetadata(): Flow<List<TmdbMetadataEntity>>
+
+    @Query("SELECT * FROM tmdb_metadata WHERE cacheKey = :cacheKey LIMIT 1")
+    suspend fun getTmdbMetadata(cacheKey: String): TmdbMetadataEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTmdbMetadata(entity: TmdbMetadataEntity)
+
+    @Query("SELECT * FROM tmdb_season_episodes WHERE tmdbId = :tmdbId AND languageTag = :languageTag")
+    fun observeTmdbSeasonEpisodes(tmdbId: Int, languageTag: String): Flow<List<TmdbSeasonEpisodesEntity>>
+
+    @Query("SELECT * FROM tmdb_season_episodes WHERE seasonCacheKey = :seasonCacheKey LIMIT 1")
+    suspend fun getTmdbSeasonEpisodes(seasonCacheKey: String): TmdbSeasonEpisodesEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTmdbSeasonEpisodes(entity: TmdbSeasonEpisodesEntity)
+
+    @Query("SELECT COUNT(*) FROM tmdb_metadata")
+    suspend fun countTmdbMetadata(): Int
+
+    @Query("SELECT COUNT(*) FROM tmdb_metadata WHERE isMiss = 0")
+    suspend fun countEnrichedTmdbMetadata(): Int
+
+    @Query("SELECT COUNT(*) FROM tmdb_season_episodes")
+    suspend fun countTmdbSeasonEpisodes(): Int
+
+    @Query("DELETE FROM tmdb_metadata")
+    suspend fun clearTmdbMetadataCache()
+
+    @Query("DELETE FROM tmdb_season_episodes")
+    suspend fun clearTmdbSeasonEpisodesCache()
+
+    @Transaction
+    suspend fun clearOnlyTmdbCache() {
+        clearTmdbMetadataCache()
+        clearTmdbSeasonEpisodesCache()
+    }
 }
