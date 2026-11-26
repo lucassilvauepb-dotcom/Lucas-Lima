@@ -7,8 +7,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.ViewModelProvider
+import com.cinelume.iptv.data.AndroidNetworkConnectivityChecker
 import com.cinelume.iptv.data.DataStoreDisplayPreferencesRepository
 import com.cinelume.iptv.data.RoomCatalogRepository
+import com.cinelume.iptv.data.StartupMetrics
 import com.cinelume.iptv.data.local.CineLumeDatabase
 import com.cinelume.iptv.ui.CineLumeApp
 import com.cinelume.iptv.ui.DeviceFormFactor
@@ -17,6 +19,7 @@ import com.cinelume.iptv.ui.state.CineLumeViewModel
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        StartupMetrics.markActivityCreate()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -24,12 +27,20 @@ class MainActivity : ComponentActivity() {
         )
 
         val isTv = DeviceFormFactor.isTelevision(this)
+        val connectivityChecker = AndroidNetworkConnectivityChecker(applicationContext)
         val database = CineLumeDatabase.getInstance(applicationContext)
-        val catalogRepository = RoomCatalogRepository(database.dao())
+        val catalogRepository = RoomCatalogRepository(
+            dao = database.dao(),
+            connectivityChecker = connectivityChecker
+        )
         val displayPreferencesRepository = DataStoreDisplayPreferencesRepository(applicationContext)
         val viewModel = ViewModelProvider(
             this,
-            CineLumeViewModel.factory(catalogRepository, displayPreferencesRepository)
+            CineLumeViewModel.factory(
+                catalogRepository = catalogRepository,
+                displayPreferencesRepository = displayPreferencesRepository,
+                connectivityChecker = connectivityChecker
+            )
         )[CineLumeViewModel::class.java]
 
         setContent {

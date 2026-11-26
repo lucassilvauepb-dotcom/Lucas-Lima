@@ -19,12 +19,18 @@ object CredentialRedactor {
         pattern = "(https?://[^/\\s]+/(?:live|movie|series)/)([^/\\s]+)/([^/\\s]+)(/)"
     )
 
-    fun redact(raw: String?): String {
+    fun redact(raw: String?, sensitiveValues: Collection<String> = emptyList()): String {
         if (raw.isNullOrBlank()) return ""
-        return raw
+        var sanitized = raw
             .replace(userInfoRegex, "$1[REDACTED]@")
             .replace(querySecretRegex, "$1[REDACTED]")
             .replace(xtreamStreamPathRegex, "$1[REDACTED]/[REDACTED]$4")
+        for (secret in sensitiveValues) {
+            if (secret.length >= 2) {
+                sanitized = sanitized.replace(secret, "[REDACTED]")
+            }
+        }
+        return sanitized
     }
 
     fun safeHostDisplay(rawUrl: String): String {

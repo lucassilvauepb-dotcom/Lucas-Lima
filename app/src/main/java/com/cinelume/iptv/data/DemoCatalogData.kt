@@ -12,26 +12,49 @@ import com.cinelume.iptv.domain.model.VideoQuality
 
 /**
  * Authorized Creative Commons / open-license demonstration streams
- * (Blender Foundation films hosted on Google sample media buckets & Apple HLS test stream).
+ * hosted on official Google Media3/ExoPlayer, Apple HLS, Mux & Unified Streaming CDNs.
  */
 object AuthorizedDemoStreams {
     const val TEARS_OF_STEEL =
-        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4"
+        "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8"
     const val BIG_BUCK_BUNNY =
-        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
+        "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
     const val SINTEL =
-        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4"
+        "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8"
     const val ELEPHANTS_DREAM =
-        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4"
+        "https://storage.googleapis.com/exoplayer-test-media-1/mp4/android-screens-25s.mp4"
     const val FOR_BIGGER_ESCAPES =
-        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4"
+        "https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4"
     const val FOR_BIGGER_BLAZES =
-        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
+        "https://storage.googleapis.com/exoplayer-test-media-1/mp4/android-screens-10s.mp4"
     const val LIVE_HLS_BIPBOP =
         "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8"
+    const val HLS_BIPBOP_16X9 =
+        "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8"
+
+    val FALLBACK_STREAMS: List<String> = listOf(
+        BIG_BUCK_BUNNY,
+        HLS_BIPBOP_16X9,
+        ELEPHANTS_DREAM,
+        FOR_BIGGER_ESCAPES,
+        LIVE_HLS_BIPBOP
+    )
+
+    val ALL_DEMO_URLS: Set<String> = setOf(
+        TEARS_OF_STEEL,
+        BIG_BUCK_BUNNY,
+        SINTEL,
+        ELEPHANTS_DREAM,
+        FOR_BIGGER_ESCAPES,
+        FOR_BIGGER_BLAZES,
+        LIVE_HLS_BIPBOP,
+        HLS_BIPBOP_16X9
+    )
 }
 
 object DemoCatalogData {
+
+    const val CATALOG_SYNC_TAG = "Catálogo demonstrativo v3 pronto"
 
     fun initialItems(): List<MediaItem> = listOf(
         // --- FILMES (Grouped variants: 4K, Full HD, HD, Dublado, Legendado) ---
@@ -514,7 +537,7 @@ object DemoCatalogData {
                     audioLabel = "Ao Vivo • Full HD",
                     isDubbed = true,
                     streamUrl = AuthorizedDemoStreams.BIG_BUCK_BUNNY,
-                    formatTag = "MP4"
+                    formatTag = "HLS"
                 )
             ),
             channelNumber = 2,
@@ -578,7 +601,7 @@ object DemoCatalogData {
                     audioLabel = "Ao Vivo • 4K",
                     isDubbed = true,
                     streamUrl = AuthorizedDemoStreams.TEARS_OF_STEEL,
-                    formatTag = "MP4"
+                    formatTag = "HLS"
                 )
             ),
             channelNumber = 4,

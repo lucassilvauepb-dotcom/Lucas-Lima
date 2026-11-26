@@ -23,14 +23,18 @@ import androidx.media3.common.MediaItem as Media3Item
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.cinelume.iptv.R
+import com.cinelume.iptv.data.AuthorizedDemoStreams
 import com.cinelume.iptv.domain.model.MediaItem
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -78,11 +82,29 @@ class Media3HeroPreviewBackend(
 
     private val appContext = context.applicationContext
 
-    private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-        .setConnectTimeoutMs(10_000)
-        .setReadTimeoutMs(12_000)
-        .setAllowCrossProtocolRedirects(true)
-        .setUserAgent("CineLumeIPTV/1.0 (Android)")
+    @Volatile
+    private var useBrowserFallbackUa: Boolean = false
+    private var retriedBrowserUa: Boolean = false
+    private var activeStreamUrl: String? = null
+
+    private val defaultDataSourceFactory: DataSource.Factory by lazy {
+        CineLumeMediaSourceConfig.buildDataSourceFactory(appContext, useBrowserFallbackUserAgent = false)
+    }
+
+    private val browserDataSourceFactory: DataSource.Factory by lazy {
+        CineLumeMediaSourceConfig.buildDataSourceFactory(appContext, useBrowserFallbackUserAgent = true)
+    }
+
+    private val dynamicDataSourceFactory = DataSource.Factory {
+        if (useBrowserFallbackUa) {
+            browserDataSourceFactory.createDataSource()
+        } else {
+            defaultDataSourceFactory.createDataSource()
+        }
+    }
+
+    private val backendScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var probeJob: Job? = null
 
     private var player: ExoPlayer? = null
     @Volatile
@@ -103,6 +125,21 @@ class Media3HeroPreviewBackend(
 
         override fun onPlayerError(error: PlaybackException) {
             val gen = activeGeneration
+            val url = activeStreamUrl
+            if (gen != 0L &&
+                url != null &&
+                !retriedBrowserUa &&
+                CineLumeMediaSourceConfig.isHttpForbiddenOrUnauthorized(error)
+            ) {
+                retriedBrowserUa = true
+                useBrowserFallbackUa = true
+                player?.let { exo ->
+                    exo.setMediaItem(Media3Item.fromUri(url))
+                    exo.prepare()
+                    exo.playWhenReady = true
+                    return
+                }
+            }
             if (gen != 0L) {
                 failedCallback?.invoke(gen)
             }
@@ -116,7 +153,7 @@ class Media3HeroPreviewBackend(
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
         return ExoPlayer.Builder(appContext)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dynamicDataSourceFactory))
             .build()
             .apply {
                 volume = 0f
@@ -134,19 +171,50 @@ class Media3HeroPreviewBackend(
         onFirstFrameRendered: (Long) -> Unit,
         onPlaybackFailed: (Long) -> Unit
     ) {
+        probeJob?.cancel()
         val exo = ensurePlayer()
         activeGeneration = generation
+        activeStreamUrl = streamUrl
+        retriedBrowserUa = false
+        useBrowserFallbackUa = false
         firstFrameCallback = onFirstFrameRendered
         failedCallback = onPlaybackFailed
-        exo.volume = 0f
-        exo.repeatMode = Player.REPEAT_MODE_ONE
-        exo.setMediaItem(Media3Item.fromUri(streamUrl))
-        exo.prepare()
-        exo.playWhenReady = true
+
+        val fallbacks = if (streamUrl in AuthorizedDemoStreams.ALL_DEMO_URLS) {
+            AuthorizedDemoStreams.FALLBACK_STREAMS.filter { it != streamUrl }
+        } else {
+            emptyList()
+        }
+        val planner = PlaybackAttemptPlanner(streamUrl, fallbacks)
+        probeJob = backendScope.launch {
+            val defaultUa = CineLumeMediaSourceConfig.defaultMedia3UserAgent(appContext)
+            when (val resolution = StreamUrlProber.resolvePlayableAttempt(planner, defaultUa)) {
+                is StreamUrlProber.ProbeResolution.Ready -> {
+                    if (activeGeneration != generation) return@launch
+                    activeStreamUrl = resolution.url
+                    useBrowserFallbackUa = resolution.useBrowserUserAgent
+                    retriedBrowserUa = resolution.useBrowserUserAgent
+                    exo.volume = 0f
+                    exo.repeatMode = Player.REPEAT_MODE_ONE
+                    exo.setMediaItem(Media3Item.fromUri(resolution.url))
+                    exo.prepare()
+                    exo.playWhenReady = true
+                }
+                is StreamUrlProber.ProbeResolution.Failed -> {
+                    if (activeGeneration == generation) {
+                        failedCallback?.invoke(generation)
+                    }
+                }
+            }
+        }
     }
 
     override fun stopAndClear() {
+        probeJob?.cancel()
         activeGeneration = 0L
+        activeStreamUrl = null
+        retriedBrowserUa = false
+        useBrowserFallbackUa = false
         firstFrameCallback = null
         failedCallback = null
         player?.apply {
@@ -157,6 +225,8 @@ class Media3HeroPreviewBackend(
     }
 
     override fun release() {
+        probeJob?.cancel()
+        backendScope.cancel()
         activeGeneration = 0L
         firstFrameCallback = null
         failedCallback = null

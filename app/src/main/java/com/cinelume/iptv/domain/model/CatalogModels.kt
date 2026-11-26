@@ -89,7 +89,9 @@ data class MediaItem(
     val playbackPositionMs: Long = 0L,
     val totalDurationMs: Long = durationMinutes * 60_000L,
     val lastWatchedEpisodeId: String? = null,
-    val lastWatchedTimestampMs: Long = 0L
+    val lastWatchedTimestampMs: Long = 0L,
+    val xtreamSeriesId: String? = null,
+    val rating: String? = null
 ) {
     val defaultVariant: MediaVariant?
         get() = variants.firstOrNull()
@@ -163,8 +165,12 @@ data class CatalogSection(
     val id: CatalogSectionId,
     @StringRes val titleRes: Int,
     val items: List<MediaItem>,
-    val isWideLayout: Boolean
-)
+    val isWideLayout: Boolean,
+    val totalCount: Int = items.size
+) {
+    val hasMore: Boolean
+        get() = totalCount > items.size
+}
 
 data class FocusAnchor(
     val sectionId: CatalogSectionId,
@@ -183,7 +189,8 @@ data class PlaybackRequest(
     val mediaType: MediaType,
     val startPositionMs: Long = 0L,
     val variantId: String? = null,
-    val episodeId: String? = null
+    val episodeId: String? = null,
+    val fallbackStreamUrls: List<String> = emptyList()
 )
 
 enum class MobileCatalogFilter {
@@ -212,7 +219,9 @@ data class IptvSource(
     val epgUrl: String = "",
     val lastSyncMs: Long = 0L,
     val lastSyncItemCount: Int = 0,
-    val lastSyncStatus: String = ""
+    val lastSyncStatus: String = "",
+    val autoSyncEnabled: Boolean = true,
+    val syncIntervalHours: Int = 6
 )
 
 data class UserProfile(

@@ -9,9 +9,11 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.cinelume.iptv.domain.model.CatalogSectionId
 import com.cinelume.iptv.domain.model.SectionPreference
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 object DefaultIds {
@@ -65,7 +67,7 @@ class DataStoreDisplayPreferencesRepository(
             activeProfileId = prefs[KEY_ACTIVE_PROFILE_ID] ?: DefaultIds.DEFAULT_PROFILE_ID,
             activeSourceId = prefs[KEY_ACTIVE_SOURCE_ID] ?: DefaultIds.DEMO_SOURCE_ID
         )
-    }
+    }.flowOn(Dispatchers.IO)
 
     override suspend fun setPostersOnlyMode(enabled: Boolean) {
         dataStore.edit { prefs ->

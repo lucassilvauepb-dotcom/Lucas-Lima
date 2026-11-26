@@ -26,6 +26,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,17 +86,37 @@ fun TvDetailsScreen(
     onPlayEpisode: (Episode) -> Unit,
     onPlayLive: () -> Unit,
     onToggleMyList: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    isLoadingEpisodes: Boolean = false,
+    episodesLoadError: String? = null,
+    onRetryLoadEpisodes: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
     var selectedVariantId by remember(item.id) {
         mutableStateOf(item.defaultVariant?.id)
     }
-    val selectedVariant = item.variants.find { it.id == selectedVariantId } ?: item.defaultVariant
+    var variantLanguageFilter by remember(item.id) {
+        mutableStateOf<Boolean?>(null)
+    }
+    val hasBothLanguages = remember(item.variants) {
+        item.variants.any { it.isDubbed } && item.variants.any { !it.isDubbed }
+    }
+    val visibleVariants = remember(item.variants, variantLanguageFilter) {
+        item.variants.filter { variantLanguageFilter == null || it.isDubbed == variantLanguageFilter }
+    }
+    val selectedVariant = visibleVariants.find { it.id == selectedVariantId }
+        ?: item.variants.find { it.id == selectedVariantId }
+        ?: visibleVariants.firstOrNull()
+        ?: item.defaultVariant
 
     var selectedSeasonNumber by remember(item.id) {
         mutableIntStateOf(item.activeEpisode?.seasonNumber ?: item.seasons.firstOrNull()?.number ?: 1)
+    }
+    LaunchedEffect(item.seasons) {
+        if (item.seasons.isNotEmpty() && item.seasons.none { it.number == selectedSeasonNumber }) {
+            selectedSeasonNumber = item.activeEpisode?.seasonNumber ?: item.seasons.first().number
+        }
     }
     val activeSeason = item.seasons.find { it.number == selectedSeasonNumber } ?: item.seasons.firstOrNull()
 
@@ -189,7 +211,12 @@ fun TvDetailsScreen(
                                 QualityBadge(label = item.highestQualityLabel, highlighted = true)
                                 QualityBadge(label = item.year.toString())
                                 QualityBadge(label = item.maturityRating)
-                                QualityBadge(label = "${item.durationMinutes} min")
+                                if (item.durationMinutes > 0) {
+                                    QualityBadge(label = "${item.durationMinutes} min")
+                                }
+                                item.rating?.takeIf { it.isNotBlank() }?.let { rating ->
+                                    QualityBadge(label = "★ $rating")
+                                }
                             }
                         }
 
@@ -321,16 +348,70 @@ fun TvDetailsScreen(
             if (item.mediaType == MediaType.MOVIE && item.variants.isNotEmpty()) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = stringResource(R.string.details_versions_heading),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = TextPrimary
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.details_versions_heading),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = TextPrimary
+                            )
+                            selectedVariant?.let { current ->
+                                Text(
+                                    text = stringResource(R.string.details_selected_version, current.displayLabel),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = LumeAmber
+                                )
+                            }
+                        }
+
+                        if (hasBothLanguages) {
+                            val langOptions = listOf(
+                                Triple(null, stringResource(R.string.details_language_all), "variant_lang_all"),
+                                Triple(true, stringResource(R.string.details_language_dubbed), "variant_lang_dubbed"),
+                                Triple(false, stringResource(R.string.details_language_subtitled), "variant_lang_subtitled")
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                langOptions.forEach { (filterValue, label, tag) ->
+                                    val isSelected = variantLanguageFilter == filterValue
+                                    OutlinedButton(
+                                        onClick = {
+                                            variantLanguageFilter = filterValue
+                                            val matching = item.variants.filter { filterValue == null || it.isDubbed == filterValue }
+                                            if (matching.none { it.id == selectedVariantId }) {
+                                                selectedVariantId = matching.firstOrNull()?.id
+                                            }
+                                        },
+                                        border = OutlinedButtonDefaults.border(
+                                            border = Border(
+                                                BorderStroke(
+                                                    width = if (isSelected) 2.dp else 1.dp,
+                                                    color = if (isSelected) LumeTeal else CinemaOutline
+                                                )
+                                            ),
+                                            focusedBorder = Border(BorderStroke(2.dp, LumeAmberBright))
+                                        ),
+                                        colors = OutlinedButtonDefaults.colors(
+                                            containerColor = if (isSelected) LumeTeal.copy(alpha = 0.18f) else CinemaSurfaceElevated,
+                                            contentColor = if (isSelected) LumeTeal else TextSecondary,
+                                            focusedContainerColor = CinemaCardSurface,
+                                            focusedContentColor = LumeAmberBright
+                                        ),
+                                        modifier = Modifier.testTag(tag)
+                                    ) {
+                                        Text(text = label, style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
+
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(vertical = 8.dp)
                         ) {
-                            items(item.variants, key = { it.id }) { variant ->
+                            items(visibleVariants, key = { it.id }) { variant ->
                                 val isSelected = variant.id == selectedVariant?.id
                                 OutlinedButton(
                                     onClick = { selectedVariantId = variant.id },
@@ -366,8 +447,69 @@ fun TvDetailsScreen(
                 }
             }
 
-            // Series Seasons & Episodes Selector
-            if (item.mediaType == MediaType.SERIES && item.seasons.isNotEmpty()) {
+            // Series Seasons & Episodes Selector (with On-Demand Loading / Retry support)
+            if (item.mediaType == MediaType.SERIES && item.seasons.isEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(CinemaSurfaceElevated.copy(alpha = 0.85f))
+                            .border(1.dp, CinemaOutline, RoundedCornerShape(14.dp))
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (isLoadingEpisodes) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.testTag("details_episodes_loading")
+                            ) {
+                                CircularProgressIndicator(
+                                    color = LumeAmber,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.details_episodes_loading),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextPrimary
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = episodesLoadError
+                                    ?: stringResource(R.string.details_episodes_empty),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary,
+                                modifier = Modifier.testTag("details_episodes_error")
+                            )
+                            OutlinedButton(
+                                onClick = onRetryLoadEpisodes,
+                                border = OutlinedButtonDefaults.border(
+                                    border = Border(BorderStroke(1.dp, LumeAmber)),
+                                    focusedBorder = Border(BorderStroke(2.dp, LumeAmberBright))
+                                ),
+                                colors = OutlinedButtonDefaults.colors(
+                                    containerColor = CinemaCardSurface,
+                                    contentColor = LumeAmber,
+                                    focusedContainerColor = LumeAmber,
+                                    focusedContentColor = OnLumeAmber
+                                ),
+                                modifier = Modifier.testTag("details_episodes_retry_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(text = stringResource(R.string.action_retry))
+                            }
+                        }
+                    }
+                }
+            } else if (item.mediaType == MediaType.SERIES && item.seasons.isNotEmpty()) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(

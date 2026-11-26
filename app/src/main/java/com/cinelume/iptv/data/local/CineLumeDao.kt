@@ -36,6 +36,9 @@ interface CineLumeDao {
     @Query("UPDATE sources SET lastSyncMs = :syncMs, lastSyncItemCount = :itemCount, lastSyncStatus = :status WHERE id = :sourceId")
     suspend fun updateSourceSyncMeta(sourceId: String, syncMs: Long, itemCount: Int, status: String)
 
+    @Query("UPDATE sources SET autoSyncEnabled = :enabled, syncIntervalHours = :intervalHours WHERE id = :sourceId")
+    suspend fun updateSourceAutoSync(sourceId: String, enabled: Boolean, intervalHours: Int)
+
     @Query("DELETE FROM sources WHERE id = :sourceId")
     suspend fun deleteSource(sourceId: String)
 
@@ -43,8 +46,31 @@ interface CineLumeDao {
     @Query("SELECT * FROM cached_media WHERE sourceId = :sourceId ORDER BY sortOrder ASC")
     fun observeCachedMedia(sourceId: String): Flow<List<CachedMediaEntity>>
 
+    @Query("SELECT * FROM cached_media WHERE sourceId = :sourceId ORDER BY sortOrder ASC LIMIT :limit OFFSET :offset")
+    suspend fun getCachedMediaPage(sourceId: String, limit: Int, offset: Int): List<CachedMediaEntity>
+
+    @Query("SELECT * FROM cached_media WHERE sourceId = :sourceId AND mediaType = :mediaType ORDER BY sortOrder ASC LIMIT :limit OFFSET :offset")
+    suspend fun getCachedMediaPageByType(
+        sourceId: String,
+        mediaType: String,
+        limit: Int,
+        offset: Int
+    ): List<CachedMediaEntity>
+
+    @Query("SELECT * FROM cached_media WHERE id = :mediaId AND sourceId = :sourceId LIMIT 1")
+    suspend fun getCachedMediaById(sourceId: String, mediaId: String): CachedMediaEntity?
+
+    @Query("SELECT * FROM cached_media WHERE sourceId = :sourceId AND xtreamSeriesId IS NOT NULL")
+    suspend fun getCachedXtreamSeries(sourceId: String): List<CachedMediaEntity>
+
+    @Query("UPDATE cached_media SET seasonsJson = :seasonsJson, tagline = :tagline WHERE id = :mediaId AND sourceId = :sourceId")
+    suspend fun updateMediaSeasons(sourceId: String, mediaId: String, seasonsJson: String, tagline: String)
+
     @Query("SELECT COUNT(*) FROM cached_media WHERE sourceId = :sourceId")
     suspend fun countCachedMedia(sourceId: String): Int
+
+    @Query("SELECT COUNT(*) FROM cached_media WHERE sourceId = :sourceId AND mediaType = :mediaType")
+    suspend fun countCachedMediaByType(sourceId: String, mediaType: String): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCachedMedia(items: List<CachedMediaEntity>)
@@ -108,6 +134,9 @@ interface CineLumeDao {
     // --- EPG XMLTV Programs ---
     @Query("SELECT * FROM epg_programs WHERE sourceId = :sourceId ORDER BY startTimeMs ASC")
     fun observeEpgForSource(sourceId: String): Flow<List<EpgProgramEntity>>
+
+    @Query("SELECT * FROM epg_programs WHERE sourceId = :sourceId AND endTimeMs >= :minEndTimeMs ORDER BY startTimeMs ASC")
+    fun observeActiveEpgForSource(sourceId: String, minEndTimeMs: Long): Flow<List<EpgProgramEntity>>
 
     @Query("SELECT COUNT(*) FROM epg_programs WHERE sourceId = :sourceId")
     suspend fun countEpgForSource(sourceId: String): Int

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,6 +31,8 @@ import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +42,9 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -88,6 +94,7 @@ fun SourcesScreen(
     onAddXtream: (name: String, serverUrl: String, user: String, pass: String, epgUrl: String) -> Unit,
     onRefreshSource: (String) -> Unit,
     onDeleteSource: (String) -> Unit,
+    onUpdateAutoSync: (sourceId: String, enabled: Boolean, intervalHours: Int) -> Unit = { _, _, _ -> },
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -365,6 +372,9 @@ fun SourcesScreen(
                     isActive = isActive,
                     onSelect = { onSelectSource(source.id) },
                     onRefresh = { onRefreshSource(source.id) },
+                    onUpdateAutoSync = { enabled, intervalHours ->
+                        onUpdateAutoSync(source.id, enabled, intervalHours)
+                    },
                     onDelete = if (source.id != DefaultIds.DEMO_SOURCE_ID) {
                         { onDeleteSource(source.id) }
                     } else null
@@ -380,6 +390,7 @@ private fun SourceItemCard(
     isActive: Boolean,
     onSelect: () -> Unit,
     onRefresh: () -> Unit,
+    onUpdateAutoSync: (enabled: Boolean, intervalHours: Int) -> Unit,
     onDelete: (() -> Unit)?
 ) {
     Surface(
@@ -434,6 +445,71 @@ private fun SourceItemCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
+            }
+
+            if (source.type != SourceType.DEMO) {
+                if (source.lastSyncMs > 0L) {
+                    val formattedTime = remember(source.lastSyncMs) {
+                        SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(source.lastSyncMs))
+                    }
+                    Text(
+                        text = stringResource(R.string.sources_last_sync, formattedTime),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = stringResource(R.string.sources_auto_sync),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary
+                    )
+                    val intervalOptions = listOf(
+                        0 to stringResource(R.string.sources_auto_sync_manual),
+                        6 to stringResource(R.string.sources_auto_sync_6h),
+                        12 to stringResource(R.string.sources_auto_sync_12h),
+                        24 to stringResource(R.string.sources_auto_sync_24h)
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(intervalOptions, key = { it.first }) { (hours, label) ->
+                            val selected = if (hours == 0) {
+                                !source.autoSyncEnabled
+                            } else {
+                                source.autoSyncEnabled && source.syncIntervalHours == hours
+                            }
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    if (hours == 0) {
+                                        onUpdateAutoSync(false, source.syncIntervalHours)
+                                    } else {
+                                        onUpdateAutoSync(true, hours)
+                                    }
+                                },
+                                label = { Text(text = label, style = MaterialTheme.typography.labelMedium) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = LumeAmber.copy(alpha = 0.22f),
+                                    selectedLabelColor = LumeAmber,
+                                    containerColor = CinemaSurfaceElevated,
+                                    labelColor = TextSecondary
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = CinemaOutline,
+                                    selectedBorderColor = LumeAmber
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag(
+                                        if (hours == 0) "source_sync_manual_${source.id}"
+                                        else "source_sync_interval_${source.id}_$hours"
+                                    )
+                            )
+                        }
+                    }
+                }
             }
 
             Row(

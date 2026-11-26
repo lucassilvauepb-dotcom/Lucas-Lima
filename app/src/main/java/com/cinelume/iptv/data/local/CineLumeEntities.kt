@@ -41,12 +41,17 @@ data class SourceEntity(
     val epgUrl: String,
     val lastSyncMs: Long,
     val lastSyncItemCount: Int,
-    val lastSyncStatus: String
+    val lastSyncStatus: String,
+    val autoSyncEnabled: Boolean = true,
+    val syncIntervalHours: Int = 6
 )
 
 @Entity(
     tableName = "cached_media",
-    indices = [Index(value = ["sourceId"])]
+    indices = [
+        Index(value = ["sourceId", "sortOrder"]),
+        Index(value = ["sourceId", "mediaType", "sortOrder"])
+    ]
 )
 data class CachedMediaEntity(
     @PrimaryKey val id: String,
@@ -75,7 +80,9 @@ data class CachedMediaEntity(
     val nextProgram: String?,
     val isRecentlyAdded: Boolean,
     val variantsJson: String,
-    val seasonsJson: String
+    val seasonsJson: String,
+    val xtreamSeriesId: String? = null,
+    val rating: String? = null
 )
 
 @Entity(
@@ -120,7 +127,10 @@ data class WatchHistoryEntity(
 
 @Entity(
     tableName = "epg_programs",
-    indices = [Index(value = ["sourceId", "channelId", "startTimeMs"])]
+    indices = [
+        Index(value = ["sourceId", "channelId", "startTimeMs"]),
+        Index(value = ["sourceId", "endTimeMs"])
+    ]
 )
 data class EpgProgramEntity(
     @PrimaryKey val id: String,
@@ -155,12 +165,14 @@ fun SourceEntity.toDomain(): IptvSource = IptvSource(
     type = SourceType.entries.find { it.name == type } ?: SourceType.M3U,
     serverUrl = serverUrl,
     username = username,
-    password = password,
+    password = CredentialVault.decrypt(password),
     inlineM3u = inlineM3u,
     epgUrl = epgUrl,
     lastSyncMs = lastSyncMs,
     lastSyncItemCount = lastSyncItemCount,
-    lastSyncStatus = lastSyncStatus
+    lastSyncStatus = lastSyncStatus,
+    autoSyncEnabled = autoSyncEnabled,
+    syncIntervalHours = syncIntervalHours
 )
 
 fun IptvSource.toEntity(): SourceEntity = SourceEntity(
@@ -169,12 +181,14 @@ fun IptvSource.toEntity(): SourceEntity = SourceEntity(
     type = type.name,
     serverUrl = serverUrl,
     username = username,
-    password = password,
+    password = CredentialVault.encrypt(password),
     inlineM3u = inlineM3u,
     epgUrl = epgUrl,
     lastSyncMs = lastSyncMs,
     lastSyncItemCount = lastSyncItemCount,
-    lastSyncStatus = lastSyncStatus
+    lastSyncStatus = lastSyncStatus,
+    autoSyncEnabled = autoSyncEnabled,
+    syncIntervalHours = syncIntervalHours
 )
 
 fun EpgProgramEntity.toDomain(): EpgProgram = EpgProgram(
@@ -236,7 +250,9 @@ fun MediaItem.toCachedEntity(sourceId: String, sortOrder: Int): CachedMediaEntit
     nextProgram = nextProgram,
     isRecentlyAdded = isRecentlyAdded,
     variantsJson = encodeVariants(variants),
-    seasonsJson = encodeSeasons(seasons)
+    seasonsJson = encodeSeasons(seasons),
+    xtreamSeriesId = xtreamSeriesId,
+    rating = rating
 )
 
 fun CachedMediaEntity.toDomain(
@@ -303,7 +319,9 @@ fun CachedMediaEntity.toDomain(
         playbackPositionMs = movieProgress?.positionMs ?: 0L,
         totalDurationMs = movieProgress?.durationMs?.takeIf { it > 0L } ?: (durationMinutes * 60_000L),
         lastWatchedEpisodeId = latestEpisodeId,
-        lastWatchedTimestampMs = latestProgress?.updatedAtMs ?: 0L
+        lastWatchedTimestampMs = latestProgress?.updatedAtMs ?: 0L,
+        xtreamSeriesId = xtreamSeriesId,
+        rating = rating
     )
 }
 
@@ -339,7 +357,7 @@ private fun decodeVariants(json: String): List<MediaVariant> = runCatching {
     }
 }.getOrDefault(emptyList())
 
-private fun encodeSeasons(seasons: List<Season>): String {
+internal fun encodeSeasons(seasons: List<Season>): String {
     val sArray = JSONArray()
     seasons.forEach { season ->
         val epArray = JSONArray()
@@ -368,7 +386,7 @@ private fun encodeSeasons(seasons: List<Season>): String {
     return sArray.toString()
 }
 
-private fun decodeSeasons(json: String): List<Season> = runCatching {
+internal fun decodeSeasons(json: String): List<Season> = runCatching {
     val arr = JSONArray(json)
     List(arr.length()) { sIdx ->
         val sObj = arr.getJSONObject(sIdx)

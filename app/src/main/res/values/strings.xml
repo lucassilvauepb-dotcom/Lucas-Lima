@@ -138,4 +138,25 @@
 
     <string name="tv_search_title">Buscar no Catálogo</string>
     <string name="tv_search_subtitle">Encontre filmes, séries, gêneros, canais ao vivo ou programas do EPG.</string>
+
+    <!-- Stage 4: Real IPTV Catalog, Auto-Sync, Categories, Quality/Language & On-Demand Episodes -->
+    <string name="sources_auto_sync">Atualização automática</string>
+    <string name="sources_auto_sync_manual">Manual</string>
+    <string name="sources_auto_sync_6h">6h</string>
+    <string name="sources_auto_sync_12h">12h</string>
+    <string name="sources_auto_sync_24h">24h</string>
+    <string name="sources_last_sync">Última sincronização: %1$s</string>
+    <string name="category_all">Todas</string>
+    <string name="nav_categories">Categorias</string>
+    <string name="details_language_all">Todos</string>
+    <string name="details_language_dubbed">Dublado</string>
+    <string name="details_language_subtitled">Legendado</string>
+    <string name="details_selected_version">Selecionado: %1$s</string>
+    <string name="details_episodes_loading">Carregando temporadas e episódios…</string>
+    <string name="details_episodes_empty">Nenhum episódio disponível no servidor.</string>
+    <string name="home_empty_source_title">Nenhum título disponível nesta fonte</string>
+    <string name="home_empty_source_subtitle">Verifique a conexão, sincronize novamente ou gerencie suas fontes IPTV.</string>
+    <string name="home_empty_category_subtitle">Nenhum título encontrado na categoria \"%1$s\".</string>
+    <string name="action_clear_category">Mostrar todas as categorias</string>
+    <string name="home_loading_cache">Preparando catálogo em cache…</string>
 </resources>

@@ -1,6 +1,12 @@
 package com.cinelume.iptv.ui.components
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -16,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -28,6 +36,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -35,7 +44,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 import com.cinelume.iptv.R
 import com.cinelume.iptv.domain.model.ArtPalette
 import com.cinelume.iptv.domain.model.MediaItem
@@ -119,7 +131,9 @@ fun CineLumeArtworkSurface(
     preferBackdrop: Boolean,
     contentDescription: String?,
     modifier: Modifier = Modifier,
-    alignment: Alignment? = null
+    alignment: Alignment? = null,
+    targetWidthDp: Dp? = null,
+    targetHeightDp: Dp? = null
 ) {
     @DrawableRes val resId = if (preferBackdrop) {
         item.backdropRes ?: item.posterRes
@@ -139,17 +153,33 @@ fun CineLumeArtworkSurface(
 
     when {
         !remoteUrl.isNullOrBlank() -> {
-            SubcomposeAsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
+            val context = LocalContext.current
+            val density = LocalDensity.current
+            val resolvedW = targetWidthDp ?: if (preferBackdrop) 480.dp else 160.dp
+            val resolvedH = targetHeightDp ?: if (preferBackdrop) 270.dp else 240.dp
+            val widthPx = with(density) { resolvedW.roundToPx().coerceIn(96, 1280) }
+            val heightPx = with(density) { resolvedH.roundToPx().coerceIn(96, 960) }
+
+            val request = remember(context, remoteUrl, widthPx, heightPx) {
+                ImageRequest.Builder(context)
                     .data(remoteUrl)
-                    .crossfade(true)
-                    .build(),
+                    .size(widthPx, heightPx)
+                    .scale(Scale.FILL)
+                    .precision(Precision.INEXACT)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .crossfade(180)
+                    .build()
+            }
+
+            SubcomposeAsyncImage(
+                model = request,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 alignment = remoteAlignment,
                 modifier = modifier,
                 loading = {
-                    ProceduralCinemaArtwork(
+                    ProgressiveArtworkPlaceholder(
                         palette = item.artPalette,
                         isWide = preferBackdrop,
                         modifier = Modifier.fillMaxSize()
@@ -190,6 +220,47 @@ fun CineLumeArtworkSurface(
                 palette = item.artPalette,
                 isWide = preferBackdrop,
                 modifier = modifier
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProgressiveArtworkPlaceholder(
+    palette: ArtPalette,
+    isWide: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "artwork_shimmer")
+    val progress by transition.animateFloat(
+        initialValue = -0.5f,
+        targetValue = 1.5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "artwork_shimmer_progress"
+    )
+    Box(modifier = modifier) {
+        ProceduralCinemaArtwork(
+            palette = palette,
+            isWide = isWide,
+            modifier = Modifier.fillMaxSize()
+        )
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val startX = w * progress
+            drawRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        TextPrimary.copy(alpha = 0.08f),
+                        Color.Transparent
+                    ),
+                    start = Offset(startX - w * 0.35f, 0f),
+                    end = Offset(startX + w * 0.35f, h)
+                )
             )
         }
     }

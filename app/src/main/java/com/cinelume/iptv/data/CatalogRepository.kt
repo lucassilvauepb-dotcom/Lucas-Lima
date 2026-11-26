@@ -6,6 +6,8 @@ import com.cinelume.iptv.data.local.ProfileEntity
 import com.cinelume.iptv.data.local.SourceEntity
 import com.cinelume.iptv.data.local.WatchHistoryEntity
 import com.cinelume.iptv.data.local.WatchProgressEntity
+import com.cinelume.iptv.data.local.decodeSeasons
+import com.cinelume.iptv.data.local.encodeSeasons
 import com.cinelume.iptv.data.local.toCachedEntity
 import com.cinelume.iptv.data.local.toDomain
 import com.cinelume.iptv.data.local.toEntity
@@ -17,15 +19,21 @@ import com.cinelume.iptv.domain.model.Episode
 import com.cinelume.iptv.domain.model.IptvSource
 import com.cinelume.iptv.domain.model.MediaItem
 import com.cinelume.iptv.domain.model.MediaType
+import com.cinelume.iptv.domain.model.Season
 import com.cinelume.iptv.domain.model.SourceType
 import com.cinelume.iptv.domain.model.UserProfile
 import com.cinelume.iptv.domain.model.WatchHistoryEntry
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
@@ -36,6 +44,12 @@ interface CatalogRepository {
     fun observeCatalog(sourceId: String, profileId: String): Flow<List<MediaItem>>
     fun observeEpg(sourceId: String): Flow<List<EpgProgram>>
     fun observeHistory(profileId: String): Flow<List<WatchHistoryEntry>>
+    suspend fun getCatalogPage(
+        sourceId: String,
+        profileId: String,
+        limit: Int,
+        offset: Int
+    ): List<MediaItem> = emptyList()
 
     suspend fun toggleMyList(profileId: String, mediaId: String)
     suspend fun updatePlaybackProgress(
@@ -76,25 +90,37 @@ interface CatalogRepository {
     ): IptvSource
 
     suspend fun deleteSource(sourceId: String)
+    suspend fun updateSourceAutoSync(sourceId: String, enabled: Boolean, intervalHours: Int)
     suspend fun syncSource(sourceId: String): Result<Int>
+    suspend fun loadSeriesEpisodes(sourceId: String, mediaId: String): Result<List<Season>>
 }
 
 class RoomCatalogRepository(
     private val dao: CineLumeDao,
-    private val remoteFetcher: RemoteCatalogFetcher = RemoteCatalogFetcher()
+    private val remoteFetcher: RemoteCatalogFetcher = RemoteCatalogFetcher(),
+    private val connectivityChecker: NetworkConnectivityChecker = NetworkConnectivityChecker { true },
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) : CatalogRepository {
 
-    override suspend fun ensureSeeded() = withContext(Dispatchers.IO) {
-        if (dao.countProfiles() == 0) {
-            dao.upsertProfile(
-                ProfileEntity(
-                    id = DefaultIds.DEFAULT_PROFILE_ID,
-                    name = "Principal",
-                    avatarColorArgb = 0xFFF5A623L,
-                    isKids = false
-                )
-            )
-        }
+    private val seedMutex = Mutex()
+    @Volatile
+    private var seededDone = false
+
+    override suspend fun ensureSeeded() {
+        if (seededDone) return
+        withContext(Dispatchers.IO) {
+            seedMutex.withLock {
+                if (seededDone) return@withLock
+                if (dao.countProfiles() == 0) {
+                    dao.upsertProfile(
+                        ProfileEntity(
+                            id = DefaultIds.DEFAULT_PROFILE_ID,
+                            name = "Principal",
+                            avatarColorArgb = 0xFFF5A623L,
+                            isKids = false
+                        )
+                    )
+                }
 
         val demoSource = dao.getSourceById(DefaultIds.DEMO_SOURCE_ID)
         if (demoSource == null) {
@@ -111,7 +137,7 @@ class RoomCatalogRepository(
                     epgUrl = "",
                     lastSyncMs = System.currentTimeMillis(),
                     lastSyncItemCount = demoItems.size,
-                    lastSyncStatus = "Catálogo demonstrativo pronto"
+                    lastSyncStatus = DemoCatalogData.CATALOG_SYNC_TAG
                 )
             )
             if (dao.countCachedMedia(DefaultIds.DEMO_SOURCE_ID) == 0) {
@@ -160,21 +186,41 @@ class RoomCatalogRepository(
                     demoEpg.map { it.toEntity(DefaultIds.DEMO_SOURCE_ID) }
                 )
             }
+        } else if (demoSource.lastSyncStatus != DemoCatalogData.CATALOG_SYNC_TAG) {
+            val demoItems = DemoCatalogData.initialItems()
+            dao.replaceCatalogIfValid(
+                DefaultIds.DEMO_SOURCE_ID,
+                demoItems.mapIndexed { idx, item -> item.toCachedEntity(DefaultIds.DEMO_SOURCE_ID, idx) }
+            )
+            dao.updateSourceSyncMeta(
+                sourceId = DefaultIds.DEMO_SOURCE_ID,
+                syncMs = System.currentTimeMillis(),
+                itemCount = demoItems.size,
+                status = DemoCatalogData.CATALOG_SYNC_TAG
+            )
+        }
+                seededDone = true
+            }
         }
     }
 
     override fun observeProfiles(): Flow<List<UserProfile>> =
-        dao.observeProfiles().map { list -> list.map { it.toDomain() } }
+        dao.observeProfiles()
+            .map { list -> list.map { it.toDomain() } }
+            .flowOn(computeDispatcher)
 
     override fun observeSources(): Flow<List<IptvSource>> =
-        dao.observeSources().map { list -> list.map { it.toDomain() } }
+        dao.observeSources()
+            .map { list -> list.map { it.toDomain() } }
+            .flowOn(computeDispatcher)
 
-    override fun observeCatalog(sourceId: String, profileId: String): Flow<List<MediaItem>> =
-        combine(
+    override fun observeCatalog(sourceId: String, profileId: String): Flow<List<MediaItem>> {
+        val activeEpgThresholdMs = System.currentTimeMillis() - 3_600_000L
+        return combine(
             dao.observeCachedMedia(sourceId),
             dao.observeFavoriteIds(profileId),
             dao.observeProgressForProfile(profileId),
-            dao.observeEpgForSource(sourceId)
+            dao.observeActiveEpgForSource(sourceId, activeEpgThresholdMs)
         ) { cached, favoriteIds, progressList, epgEntities ->
             val favSet = favoriteIds.toHashSet()
             val progressByMedia = progressList.groupBy { it.mediaId }
@@ -190,13 +236,41 @@ class RoomCatalogRepository(
                     nowMs = nowMs
                 )
             }
+        }.flowOn(computeDispatcher)
+    }
+
+    override suspend fun getCatalogPage(
+        sourceId: String,
+        profileId: String,
+        limit: Int,
+        offset: Int
+    ): List<MediaItem> = withContext(Dispatchers.IO) {
+        val page = dao.getCachedMediaPage(sourceId, limit.coerceAtLeast(1), offset.coerceAtLeast(0))
+        if (page.isEmpty()) return@withContext emptyList()
+        val favSet = dao.observeFavoriteIds(profileId).first().toHashSet()
+        val progressByMedia = dao.observeProgressForProfile(profileId).first().groupBy { it.mediaId }
+        val nowMs = System.currentTimeMillis()
+        withContext(computeDispatcher) {
+            page.map { entity ->
+                entity.toDomain(
+                    isFavorite = entity.id in favSet,
+                    progressEntries = progressByMedia[entity.id].orEmpty(),
+                    epgProgramsForChannel = emptyList(),
+                    nowMs = nowMs
+                )
+            }
         }
+    }
 
     override fun observeEpg(sourceId: String): Flow<List<EpgProgram>> =
-        dao.observeEpgForSource(sourceId).map { list -> list.map { it.toDomain() } }
+        dao.observeActiveEpgForSource(sourceId, System.currentTimeMillis() - 3_600_000L)
+            .map { list -> list.map { it.toDomain() } }
+            .flowOn(computeDispatcher)
 
     override fun observeHistory(profileId: String): Flow<List<WatchHistoryEntry>> =
-        dao.observeHistoryForProfile(profileId).map { list -> list.map { it.toDomain() } }
+        dao.observeHistoryForProfile(profileId)
+            .map { list -> list.map { it.toDomain() } }
+            .flowOn(computeDispatcher)
 
     override suspend fun toggleMyList(profileId: String, mediaId: String) = withContext(Dispatchers.IO) {
         if (dao.isFavorite(profileId, mediaId) > 0) {
@@ -316,6 +390,18 @@ class RoomCatalogRepository(
         dao.deleteSourceAndCache(sourceId)
     }
 
+    override suspend fun updateSourceAutoSync(
+        sourceId: String,
+        enabled: Boolean,
+        intervalHours: Int
+    ) = withContext(Dispatchers.IO) {
+        dao.updateSourceAutoSync(
+            sourceId = sourceId,
+            enabled = enabled,
+            intervalHours = intervalHours.coerceIn(1, 168)
+        )
+    }
+
     override suspend fun syncSource(sourceId: String): Result<Int> = withContext(Dispatchers.IO) {
         val sourceEntity = dao.getSourceById(sourceId)
             ?: return@withContext Result.failure(IllegalArgumentException("Fonte não encontrada."))
@@ -338,11 +424,35 @@ class RoomCatalogRepository(
             return@withContext Result.success(demoItems.size)
         }
 
+        if (!connectivityChecker.isOnline() && source.inlineM3u.isBlank()) {
+            val existingCount = dao.countCachedMedia(sourceId)
+            val offlineMsg = "Modo offline • Último catálogo válido preservado"
+            dao.updateSourceSyncMeta(
+                sourceId = sourceId,
+                syncMs = source.lastSyncMs,
+                itemCount = existingCount,
+                status = offlineMsg
+            )
+            return@withContext Result.failure(IllegalStateException(offlineMsg))
+        }
+
+        // Preserve any previously fetched Xtream series episodes when refreshing catalog
+        val previouslyLoadedSeasons = if (source.type == SourceType.XTREAM) {
+            dao.getCachedXtreamSeries(sourceId)
+                .mapNotNull { entity ->
+                    val sId = entity.xtreamSeriesId ?: return@mapNotNull null
+                    val seasons = decodeSeasons(entity.seasonsJson)
+                    if (seasons.isNotEmpty()) sId to seasons else null
+                }
+                .toMap()
+        } else {
+            emptyMap()
+        }
+
         val fetchResult = remoteFetcher.fetchSource(source)
         return@withContext fetchResult.fold(
             onSuccess = { payload ->
                 if (payload.items.isEmpty()) {
-                    // Preserve last valid cached catalog on empty response
                     val existingCount = dao.countCachedMedia(sourceId)
                     dao.updateSourceSyncMeta(
                         sourceId = sourceId,
@@ -352,9 +462,20 @@ class RoomCatalogRepository(
                     )
                     Result.failure(IllegalStateException("Resposta vazia • Cache preservado."))
                 } else {
+                    val mergedItems = payload.items.map { item ->
+                        if (item.mediaType == MediaType.SERIES && item.seasons.isEmpty() && item.xtreamSeriesId != null) {
+                            val cachedSeasons = previouslyLoadedSeasons[item.xtreamSeriesId]
+                            if (!cachedSeasons.isNullOrEmpty()) {
+                                item.copy(
+                                    seasons = cachedSeasons,
+                                    tagline = "${cachedSeasons.size} Temporada(s)"
+                                )
+                            } else item
+                        } else item
+                    }
                     val replaced = dao.replaceCatalogIfValid(
                         sourceId,
-                        payload.items.mapIndexed { idx, item -> item.toCachedEntity(sourceId, idx) }
+                        mergedItems.mapIndexed { idx, item -> item.toCachedEntity(sourceId, idx) }
                     )
                     if (payload.epgPrograms.isNotEmpty()) {
                         dao.replaceEpgIfValid(
@@ -364,20 +485,27 @@ class RoomCatalogRepository(
                     }
                     val now = System.currentTimeMillis()
                     if (replaced) {
+                        val moviesCount = mergedItems.count { it.mediaType == MediaType.MOVIE }
+                        val seriesCount = mergedItems.count { it.mediaType == MediaType.SERIES }
+                        val liveCount = mergedItems.count { it.mediaType == MediaType.LIVE_CHANNEL }
                         dao.updateSourceSyncMeta(
                             sourceId = sourceId,
                             syncMs = now,
-                            itemCount = payload.items.size,
-                            status = "Sincronizado (${payload.items.size} títulos)"
+                            itemCount = mergedItems.size,
+                            status = "Sincronizado (${mergedItems.size} títulos • $moviesCount filmes, $seriesCount séries, $liveCount canais)"
                         )
                     }
-                    Result.success(payload.items.size)
+                    Result.success(mergedItems.size)
                 }
             },
             onFailure = { err ->
-                // Preserve last valid cached catalog on failure and strip credentials from status
-                val safeReason = CredentialRedactor.redact(err.message)
-                    .ifBlank { "Falha de rede • Cache preservado" }
+                val safeReason = CredentialRedactor.redact(
+                    raw = err.message,
+                    sensitiveValues = listOfNotNull(
+                        source.username.takeIf { it.isNotBlank() },
+                        source.password.takeIf { it.isNotBlank() }
+                    )
+                ).ifBlank { "Falha de rede • Cache preservado" }
                 val existingCount = dao.countCachedMedia(sourceId)
                 dao.updateSourceSyncMeta(
                     sourceId = sourceId,
@@ -388,6 +516,40 @@ class RoomCatalogRepository(
                 Result.failure(IllegalStateException(safeReason))
             }
         )
+    }
+
+    override suspend fun loadSeriesEpisodes(
+        sourceId: String,
+        mediaId: String
+    ): Result<List<Season>> = withContext(Dispatchers.IO) {
+        val cached = dao.getCachedMediaById(sourceId, mediaId)
+            ?: return@withContext Result.failure(IllegalArgumentException("Série não encontrada no cache."))
+        val existingSeasons = decodeSeasons(cached.seasonsJson)
+        if (existingSeasons.isNotEmpty()) {
+            return@withContext Result.success(existingSeasons)
+        }
+        val seriesId = cached.xtreamSeriesId
+            ?: return@withContext Result.success(emptyList())
+        val source = dao.getSourceById(sourceId)?.toDomain()
+            ?: return@withContext Result.failure(IllegalArgumentException("Fonte não encontrada."))
+
+        val result = remoteFetcher.fetchXtreamSeriesSeasons(
+            source = source,
+            seriesId = seriesId,
+            seriesTitle = cached.title,
+            fallbackSynopsis = cached.synopsis
+        )
+        result.onSuccess { seasons ->
+            if (seasons.isNotEmpty()) {
+                dao.updateMediaSeasons(
+                    sourceId = sourceId,
+                    mediaId = mediaId,
+                    seasonsJson = encodeSeasons(seasons),
+                    tagline = "${seasons.size} Temporada(s)"
+                )
+            }
+        }
+        result
     }
 }
 
@@ -476,6 +638,16 @@ class InMemoryCatalogRepository(
 
     override fun observeHistory(profileId: String): Flow<List<WatchHistoryEntry>> =
         historyByProfile.map { it[profileId].orEmpty() }
+
+    override suspend fun getCatalogPage(
+        sourceId: String,
+        profileId: String,
+        limit: Int,
+        offset: Int
+    ): List<MediaItem> = catalogBySource.value[sourceId]
+        .orEmpty()
+        .drop(offset.coerceAtLeast(0))
+        .take(limit.coerceAtLeast(1))
 
     override suspend fun toggleMyList(profileId: String, mediaId: String) {
         favoritesByProfile.update { map ->
@@ -586,9 +758,26 @@ class InMemoryCatalogRepository(
         sources.update { list -> list.filterNot { it.id == sourceId } }
     }
 
+    override suspend fun updateSourceAutoSync(sourceId: String, enabled: Boolean, intervalHours: Int) {
+        sources.update { list ->
+            list.map { src ->
+                if (src.id == sourceId) src.copy(autoSyncEnabled = enabled, syncIntervalHours = intervalHours)
+                else src
+            }
+        }
+    }
+
     override suspend fun syncSource(sourceId: String): Result<Int> {
         val items = catalogBySource.value[sourceId].orEmpty()
         return Result.success(items.size)
+    }
+
+    override suspend fun loadSeriesEpisodes(sourceId: String, mediaId: String): Result<List<Season>> {
+        val seasons = catalogBySource.value[sourceId].orEmpty()
+            .find { it.id == mediaId }
+            ?.seasons
+            .orEmpty()
+        return Result.success(seasons)
     }
 
     // Helper for stage 1 compatibility checks

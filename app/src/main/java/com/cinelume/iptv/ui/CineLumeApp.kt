@@ -1,11 +1,18 @@
 package com.cinelume.iptv.ui
 
+import android.app.Activity
 import android.content.Context
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -14,18 +21,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cinelume.iptv.R
+import com.cinelume.iptv.data.StartupMetrics
 import com.cinelume.iptv.domain.model.CatalogSectionId
 import com.cinelume.iptv.domain.model.MediaType
 import com.cinelume.iptv.player.CineLumePlayerScreen
 import com.cinelume.iptv.player.HeroPreviewBackend
 import com.cinelume.iptv.player.HeroPreviewBackendFactory
 import com.cinelume.iptv.player.HeroPreviewCoordinator
+import com.cinelume.iptv.ui.components.CineLumeBrandMark
 import com.cinelume.iptv.ui.components.CustomizeHomeDialog
 import com.cinelume.iptv.ui.mobile.MobileDetailsScreen
 import com.cinelume.iptv.ui.mobile.MobileHomeScreen
@@ -38,7 +53,9 @@ import com.cinelume.iptv.ui.screens.TvSearchScreen
 import com.cinelume.iptv.ui.state.CineLumeDestination
 import com.cinelume.iptv.ui.state.CineLumeViewModel
 import com.cinelume.iptv.ui.theme.CineLumeTheme
+import com.cinelume.iptv.ui.theme.LumeAmber
 import com.cinelume.iptv.ui.theme.ObsidianBase
+import com.cinelume.iptv.ui.theme.TextSecondary
 import com.cinelume.iptv.ui.tv.HomeScrollMemory
 import com.cinelume.iptv.ui.tv.TvDetailsScreen
 import com.cinelume.iptv.ui.tv.TvHomeScreen
@@ -112,13 +129,45 @@ fun CineLumeApp(
         )
     }
 
+    LaunchedEffect(uiState.isCacheInitializing) {
+        if (!uiState.isCacheInitializing) {
+            withFrameNanos { }
+            StartupMetrics.markFirstMeaningfulFrame(isOfflineFallback = uiState.isOfflineMode)
+            runCatching { (context as? Activity)?.reportFullyDrawn() }
+        }
+    }
+
     CineLumeTheme(isTv = isTv) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(ObsidianBase)
         ) {
-            if (!uiState.hasCompletedOnboarding) {
+            if (uiState.isCacheInitializing) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("startup_cache_loading"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        CineLumeBrandMark(iconSize = 36.dp, showDemoBadge = false)
+                        CircularProgressIndicator(
+                            color = LumeAmber,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.home_loading_cache),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            } else if (!uiState.hasCompletedOnboarding) {
                 OnboardingScreen(
                     isTv = isTv,
                     onAddSource = viewModel::openAddSourceFromOnboarding,
@@ -155,7 +204,10 @@ fun CineLumeApp(
                                     onOpenEpg = { viewModel.openDestination(CineLumeDestination.EpgGuide) },
                                     onOpenHistory = { viewModel.openDestination(CineLumeDestination.History) },
                                     onOpenSources = { viewModel.openDestination(CineLumeDestination.Sources) },
-                                    onOpenProfiles = { viewModel.openDestination(CineLumeDestination.Profiles) }
+                                    onOpenProfiles = { viewModel.openDestination(CineLumeDestination.Profiles) },
+                                    onSelectCategory = viewModel::selectCategory,
+                                    onRefreshActiveSource = viewModel::refreshActiveSource,
+                                    onLoadMoreInSection = viewModel::loadMoreInSection
                                 )
                             } else {
                                 MobileHomeScreen(
@@ -181,7 +233,10 @@ fun CineLumeApp(
                                     onOpenEpg = { viewModel.openDestination(CineLumeDestination.EpgGuide) },
                                     onOpenHistory = { viewModel.openDestination(CineLumeDestination.History) },
                                     onOpenSources = { viewModel.openDestination(CineLumeDestination.Sources) },
-                                    onOpenProfiles = { viewModel.openDestination(CineLumeDestination.Profiles) }
+                                    onOpenProfiles = { viewModel.openDestination(CineLumeDestination.Profiles) },
+                                    onSelectCategory = viewModel::selectCategory,
+                                    onRefreshActiveSource = viewModel::refreshActiveSource,
+                                    onLoadMoreInSection = viewModel::loadMoreInSection
                                 )
                             }
                         }
@@ -190,6 +245,8 @@ fun CineLumeApp(
                             val item = uiState.allItems.find { it.id == destination.mediaId }
                                 ?: viewModel.getMediaById(destination.mediaId)
                             if (item != null) {
+                                val isLoadingEpisodes = item.id in uiState.loadingSeriesIds
+                                val episodesLoadError = uiState.seriesEpisodeErrors[item.id]
                                 if (isTv) {
                                     TvDetailsScreen(
                                         item = item,
@@ -203,7 +260,10 @@ fun CineLumeApp(
                                             viewModel.playMedia(item = item)
                                         },
                                         onToggleMyList = { viewModel.toggleMyList(item.id) },
-                                        onBack = { viewModel.navigateBack() }
+                                        onBack = { viewModel.navigateBack() },
+                                        isLoadingEpisodes = isLoadingEpisodes,
+                                        episodesLoadError = episodesLoadError,
+                                        onRetryLoadEpisodes = { viewModel.loadSeriesEpisodesIfNeeded(item.id) }
                                     )
                                 } else {
                                     MobileDetailsScreen(
@@ -218,7 +278,10 @@ fun CineLumeApp(
                                             viewModel.playMedia(item = item)
                                         },
                                         onToggleMyList = { viewModel.toggleMyList(item.id) },
-                                        onBack = { viewModel.navigateBack() }
+                                        onBack = { viewModel.navigateBack() },
+                                        isLoadingEpisodes = isLoadingEpisodes,
+                                        episodesLoadError = episodesLoadError,
+                                        onRetryLoadEpisodes = { viewModel.loadSeriesEpisodesIfNeeded(item.id) }
                                     )
                                 }
                             } else {
@@ -256,6 +319,7 @@ fun CineLumeApp(
                                 onAddXtream = viewModel::addAndSyncXtreamSource,
                                 onRefreshSource = viewModel::refreshSourceInBackground,
                                 onDeleteSource = viewModel::deleteSource,
+                                onUpdateAutoSync = viewModel::updateSourceAutoSync,
                                 onBack = { viewModel.navigateBack() }
                             )
                         }

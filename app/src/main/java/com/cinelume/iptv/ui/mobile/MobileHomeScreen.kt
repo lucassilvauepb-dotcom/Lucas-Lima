@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
@@ -62,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +75,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +83,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinelume.iptv.R
+import com.cinelume.iptv.data.ImagePrefetcher
 import com.cinelume.iptv.domain.model.CatalogSection
 import com.cinelume.iptv.domain.model.CatalogSectionId
 import com.cinelume.iptv.domain.model.MediaItem
@@ -123,10 +127,29 @@ fun MobileHomeScreen(
     onOpenEpg: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
     onOpenSources: () -> Unit = {},
-    onOpenProfiles: () -> Unit = {}
+    onOpenProfiles: () -> Unit = {},
+    onSelectCategory: (String?) -> Unit = {},
+    onRefreshActiveSource: () -> Unit = {},
+    onLoadMoreInSection: (CatalogSectionId) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val cardFocusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
     val isDemoSource = uiState.activeSource == null || uiState.activeSource.type == SourceType.DEMO
+    val showCategoryStrip = uiState.availableCategories.size > 1 && (!isDemoSource || uiState.selectedCategory != null)
+
+    LaunchedEffect(
+        uiState.heroItem?.id,
+        uiState.sections.size,
+        uiState.sections.firstOrNull()?.items?.firstOrNull()?.id
+    ) {
+        if (!uiState.isCacheInitializing) {
+            ImagePrefetcher.prefetchHomeArtwork(
+                context = context,
+                heroItem = uiState.heroItem,
+                sections = uiState.sections
+            )
+        }
+    }
 
     // Restore exact card scroll & focus when returning from Details or Player
     LaunchedEffect(uiState.focusRestoreToken) {
@@ -137,8 +160,8 @@ fun MobileHomeScreen(
             val section = uiState.sections[sectionIndex]
             val itemIndex = section.items.indexOfFirst { it.id == anchor.itemId }
                 .takeIf { it >= 0 } ?: anchor.itemIndex.coerceIn(0, section.items.lastIndex)
-            // +1 offset accounts for Hero item at index 0
-            scrollMemory.verticalListState.scrollToItem(sectionIndex + 1)
+            val headerOffset = (if (uiState.heroItem != null) 1 else 0) + (if (showCategoryStrip) 1 else 0)
+            scrollMemory.verticalListState.scrollToItem(sectionIndex + headerOffset)
             scrollMemory.rowStateFor(section.id).scrollToItem(itemIndex)
             withFrameNanos { }
             runCatching {
@@ -469,28 +492,170 @@ fun MobileHomeScreen(
                         }
                     }
 
-                    // Dynamic Non-Empty Catalog Sections
-                    itemsIndexed(
-                        items = uiState.sections,
-                        key = { _, section -> section.id.name }
-                    ) { _, section ->
-                        MobileCatalogRail(
-                            section = section,
-                            rowListState = scrollMemory.rowStateFor(section.id),
-                            postersOnlyMode = uiState.postersOnlyMode,
-                            anchoredCardKey = uiState.lastFocusAnchor?.cardKey,
-                            isActiveSection = uiState.lastFocusAnchor?.sectionId == section.id,
-                            focusRequesterFor = { key ->
-                                cardFocusRequesters.getOrPut(key) { FocusRequester() }
-                            },
-                            onCardFocused = { item, index ->
-                                onCardFocused(section.id, item, index)
-                            },
-                            onCardClick = { item, index ->
-                                onOpenDetails(item, section.id, index)
+                    // Smart Normalized Category Filter Strip (for real catalogs or active category filter)
+                    if (showCategoryStrip) {
+                        item(key = "mobile_category_strip") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("mobile_category_filter_row")
+                            ) {
+                                item(key = "cat_all") {
+                                    val selected = uiState.selectedCategory == null
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onSelectCategory(null) },
+                                        label = { Text(text = stringResource(R.string.category_all)) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = LumeTeal.copy(alpha = 0.24f),
+                                            selectedLabelColor = LumeTeal,
+                                            containerColor = CinemaSurfaceElevated,
+                                            labelColor = TextSecondary
+                                        ),
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = selected,
+                                            borderColor = CinemaOutline,
+                                            selectedBorderColor = LumeTeal
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("category_chip_all")
+                                    )
+                                }
+                                items(uiState.availableCategories, key = { it }) { category ->
+                                    val selected = uiState.selectedCategory.equals(category, ignoreCase = true)
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onSelectCategory(category) },
+                                        label = { Text(text = category, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = LumeTeal.copy(alpha = 0.24f),
+                                            selectedLabelColor = LumeTeal,
+                                            containerColor = CinemaSurfaceElevated,
+                                            labelColor = TextSecondary
+                                        ),
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = selected,
+                                            borderColor = CinemaOutline,
+                                            selectedBorderColor = LumeTeal
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("category_chip_$category")
+                                    )
+                                }
                             }
-                        )
+                        }
                     }
+
+                    if (uiState.sections.isEmpty() && !uiState.isCacheInitializing) {
+                        item(key = "mobile_empty_state", contentType = "empty_state") {
+                            MobileEmptyCatalogCard(
+                                selectedCategory = uiState.selectedCategory,
+                                onClearCategory = { onSelectCategory(null) },
+                                onRetrySync = onRefreshActiveSource,
+                                onOpenSources = onOpenSources
+                            )
+                        }
+                    } else {
+                        // Dynamic Non-Empty Catalog Sections
+                        itemsIndexed(
+                            items = uiState.sections,
+                            key = { _, section -> section.id.name },
+                            contentType = { _, section -> section.id }
+                        ) { _, section ->
+                            MobileCatalogRail(
+                                section = section,
+                                rowListState = scrollMemory.rowStateFor(section.id),
+                                postersOnlyMode = uiState.postersOnlyMode,
+                                anchoredCardKey = uiState.lastFocusAnchor?.cardKey,
+                                isActiveSection = uiState.lastFocusAnchor?.sectionId == section.id,
+                                focusRequesterFor = { key ->
+                                    cardFocusRequesters.getOrPut(key) { FocusRequester() }
+                                },
+                                onCardFocused = { item, index ->
+                                    onCardFocused(section.id, item, index)
+                                },
+                                onCardClick = { item, index ->
+                                    onOpenDetails(item, section.id, index)
+                                },
+                                onLoadMore = { onLoadMoreInSection(section.id) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileEmptyCatalogCard(
+    selectedCategory: String?,
+    onClearCategory: () -> Unit,
+    onRetrySync: () -> Unit,
+    onOpenSources: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 20.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(CinemaSurface)
+            .border(1.dp, CinemaOutline, RoundedCornerShape(16.dp))
+            .padding(20.dp)
+            .testTag("home_empty_state"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.home_empty_source_title),
+            style = MaterialTheme.typography.titleLarge,
+            color = TextPrimary
+        )
+        Text(
+            text = if (selectedCategory != null) {
+                stringResource(R.string.home_empty_category_subtitle, selectedCategory)
+            } else {
+                stringResource(R.string.home_empty_source_subtitle)
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextSecondary
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (selectedCategory != null) {
+                Button(
+                    onClick = onClearCategory,
+                    colors = ButtonDefaults.buttonColors(containerColor = LumeAmber, contentColor = OnLumeAmber),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("home_empty_clear_category_button")
+                ) {
+                    Text(text = stringResource(R.string.action_clear_category))
+                }
+            } else {
+                Button(
+                    onClick = onRetrySync,
+                    colors = ButtonDefaults.buttonColors(containerColor = LumeAmber, contentColor = OnLumeAmber),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("home_empty_retry_button")
+                ) {
+                    Icon(imageVector = Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(text = stringResource(R.string.action_refresh_now))
+                }
+                OutlinedButton(
+                    onClick = onOpenSources,
+                    border = BorderStroke(1.dp, CinemaOutline),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("home_empty_sources_button")
+                ) {
+                    Text(text = stringResource(R.string.nav_sources), color = TextPrimary)
                 }
             }
         }
@@ -524,6 +689,8 @@ private fun MobileHeroCard(
                 item = currentHero,
                 preferBackdrop = true,
                 contentDescription = stringResource(R.string.cd_hero_backdrop, currentHero.title),
+                targetWidthDp = 480.dp,
+                targetHeightDp = 336.dp,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -715,8 +882,19 @@ private fun MobileCatalogRail(
     isActiveSection: Boolean,
     focusRequesterFor: (String) -> FocusRequester,
     onCardFocused: (MediaItem, Int) -> Unit,
-    onCardClick: (MediaItem, Int) -> Unit
+    onCardClick: (MediaItem, Int) -> Unit,
+    onLoadMore: () -> Unit
 ) {
+    LaunchedEffect(rowListState, section.items.size, section.hasMore) {
+        if (!section.hasMore) return@LaunchedEffect
+        snapshotFlow { rowListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .collect { lastVisible ->
+                if (lastVisible >= (section.items.lastIndex - 5).coerceAtLeast(0)) {
+                    onLoadMore()
+                }
+            }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -741,7 +919,7 @@ private fun MobileCatalogRail(
                 color = TextPrimary
             )
             Text(
-                text = section.items.size.toString(),
+                text = section.totalCount.toString(),
                 style = MaterialTheme.typography.labelMedium,
                 color = TextMuted
             )
@@ -755,7 +933,8 @@ private fun MobileCatalogRail(
         ) {
             itemsIndexed(
                 items = section.items,
-                key = { _, item -> "${section.id.name}:${item.id}" }
+                key = { _, item -> "${section.id.name}:${item.id}" },
+                contentType = { _, item -> item.mediaType }
             ) { index, item ->
                 val cardKey = "${section.id.name}:${item.id}"
                 MobileMediaCard(
@@ -808,6 +987,8 @@ private fun MobileMediaCard(
                 item = item,
                 preferBackdrop = isWide,
                 contentDescription = stringResource(R.string.cd_poster_art, item.title),
+                targetWidthDp = width,
+                targetHeightDp = height,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -955,6 +1136,8 @@ private fun MobileSearchResultsList(
                         item = item,
                         preferBackdrop = false,
                         contentDescription = stringResource(R.string.cd_poster_art, item.title),
+                        targetWidthDp = 64.dp,
+                        targetHeightDp = 96.dp,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

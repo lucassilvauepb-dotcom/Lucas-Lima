@@ -12,6 +12,7 @@
         android:required="false" />
 
     <application
+        android:name=".CineLumeApplication"
         android:allowBackup="true"
         android:banner="@drawable/tv_banner_cinelume"
         android:dataExtractionRules="@xml/data_extraction_rules"
