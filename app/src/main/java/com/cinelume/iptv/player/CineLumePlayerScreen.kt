@@ -1,5 +1,6 @@
 package com.cinelume.iptv.player
 
+import android.content.Context
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -56,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,35 +106,42 @@ fun CineLumePlayerScreen(
     onProgressUpdate: (mediaId: String, episodeId: String?, positionMs: Long, durationMs: Long) -> Unit,
     onNextEpisode: () -> Unit,
     onSwitchChannel: (Int) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    controllerFactory: (Context) -> CineLumePlayerController = PlayerControllerFactory::create
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val controller = remember(context) { PlayerControllerFactory.create(context) }
+    // Each playback identity owns its controller. A disposed controller must never
+    // be reused by the next episode or channel.
+    val controller = remember(context, request.mediaItemId, request.episodeId,
+        request.variantId, request.streamUrl, request.fallbackStreamUrls) {
+        controllerFactory(context)
+    }
+    val latestProgressUpdate by rememberUpdatedState(onProgressUpdate)
     val snapshot by controller.snapshot.collectAsStateWithLifecycle()
 
     var controlsVisible by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableIntStateOf(0) }
-    var showTracksPanel by remember { mutableStateOf(false) }
+    var showTracksPanel by remember(controller) { mutableStateOf(false) }
 
     val playPauseFocusRequester = remember { FocusRequester() }
     val retryFocusRequester = remember { FocusRequester() }
 
     // Load or reload whenever PlaybackRequest changes
-    LaunchedEffect(request.mediaItemId, request.episodeId, request.variantId, request.streamUrl) {
+    LaunchedEffect(controller) {
         controller.load(request)
         controlsVisible = true
         interactionTick++
     }
 
     // Periodically synchronize playback progress and persist to repository
-    LaunchedEffect(request.mediaItemId, request.episodeId) {
+    LaunchedEffect(controller) {
         while (true) {
             delay(1_000L)
             controller.syncProgress()
             val current = controller.snapshot.value
-            if (request.mediaType != MediaType.LIVE_CHANNEL && current.positionMs > 0L) {
-                onProgressUpdate(
+            if (request.mediaType != MediaType.LIVE_CHANNEL && current.positionMs > 0L && current.durationMs > 0L) {
+                latestProgressUpdate(
                     request.mediaItemId,
                     request.episodeId,
                     current.positionMs,
@@ -159,14 +168,14 @@ fun CineLumePlayerScreen(
         }
     }
 
-    // Lifecycle & cleanup: release ExoPlayer cleanly when leaving screen
-    DisposableEffect(lifecycleOwner, controller, request) {
+    // Observe lifecycle separately from controller ownership.
+    DisposableEffect(lifecycleOwner, controller) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_PAUSE) {
                 controller.pause()
                 val current = controller.snapshot.value
-                if (request.mediaType != MediaType.LIVE_CHANNEL && current.positionMs > 0L) {
-                    onProgressUpdate(
+                if (request.mediaType != MediaType.LIVE_CHANNEL && current.positionMs > 0L && current.durationMs > 0L) {
+                    latestProgressUpdate(
                         request.mediaItemId,
                         request.episodeId,
                         current.positionMs,
@@ -178,9 +187,15 @@ fun CineLumePlayerScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    DisposableEffect(controller) {
+        onDispose {
+            controller.syncProgress()
             val current = controller.snapshot.value
-            if (request.mediaType != MediaType.LIVE_CHANNEL && current.positionMs > 0L) {
-                onProgressUpdate(
+            if (request.mediaType != MediaType.LIVE_CHANNEL && current.positionMs > 0L && current.durationMs > 0L) {
+                latestProgressUpdate(
                     request.mediaItemId,
                     request.episodeId,
                     current.positionMs,
@@ -294,6 +309,10 @@ fun CineLumePlayerScreen(
                         playerView.player = exoPlayer
                     }
                     playerView.resizeMode = snapshot.aspectRatioMode.media3ResizeMode
+                },
+                onRelease = { playerView ->
+                    playerView.player = null
+                    playerView.keepScreenOn = false
                 }
             )
         } else {
