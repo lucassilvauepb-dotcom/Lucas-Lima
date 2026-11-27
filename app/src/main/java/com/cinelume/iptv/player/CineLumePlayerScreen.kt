@@ -107,7 +107,8 @@ fun CineLumePlayerScreen(
     onNextEpisode: () -> Unit,
     onSwitchChannel: (Int) -> Unit,
     onBack: () -> Unit,
-    controllerFactory: (Context) -> CineLumePlayerController = PlayerControllerFactory::create
+    controllerFactory: (Context) -> CineLumePlayerController = PlayerControllerFactory::create,
+    voiceSessionEnabled: Boolean = true
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -119,6 +120,14 @@ fun CineLumePlayerScreen(
     }
     val latestProgressUpdate by rememberUpdatedState(onProgressUpdate)
     val snapshot by controller.snapshot.collectAsStateWithLifecycle()
+    PlaybackVoiceSession(
+        controller = controller,
+        mediaType = request.mediaType,
+        hasNextEpisode = hasNextEpisode,
+        onNextEpisode = onNextEpisode,
+        onSwitchChannel = onSwitchChannel,
+        enabled = voiceSessionEnabled
+    )
 
     var controlsVisible by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableIntStateOf(0) }

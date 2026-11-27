@@ -208,4 +208,6 @@
     <string name="tmdb_cache_stats">%1$d entradas em cache • %2$d enriquecidas</string>
     <string name="tmdb_cache_cleared_msg">Somente o cache do TMDB foi limpo. Fontes IPTV, favoritos e progresso continuam intactos.</string>
     <string name="tmdb_attribution_notice">Este produto usa a API do TMDB, mas não é endossado ou certificado pelo TMDB.</string>
+    <string name="voice_search">Buscar por voz</string>
+    <string name="voice_search_unavailable">Busca por voz indisponível neste dispositivo. Use o teclado.</string>
 </resources>

@@ -84,6 +84,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinelume.iptv.R
+import com.cinelume.iptv.ui.components.VoiceSearchButton
 import com.cinelume.iptv.data.ImagePrefetcher
 import com.cinelume.iptv.domain.model.CatalogSection
 import com.cinelume.iptv.domain.model.CatalogSectionId
@@ -337,6 +338,8 @@ fun MobileHomeScreen(
                                     tint = TextSecondary
                                 )
                             }
+                        } else {
+                            VoiceSearchButton(onResult = onSearchQueryChanged)
                         }
                     },
                     shape = RoundedCornerShape(14.dp),

@@ -350,7 +350,8 @@ fun CineLumeApp(
                                 onSwitchChannel = { offset ->
                                     viewModel.switchLiveChannel(destination.request, offset)
                                 },
-                                onBack = { viewModel.navigateBack() }
+                                onBack = { viewModel.navigateBack() },
+                                voiceSessionEnabled = destination == uiState.currentDestination
                             )
                         }
 

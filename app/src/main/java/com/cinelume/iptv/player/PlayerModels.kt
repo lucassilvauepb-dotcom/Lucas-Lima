@@ -71,6 +71,7 @@ interface CineLumePlayerController {
     val exoPlayer: ExoPlayer?
     fun load(request: PlaybackRequest)
     fun togglePlayPause()
+    fun play() { if (!snapshot.value.isPlaying) togglePlayPause() }
     fun pause()
     fun seekBy(deltaMs: Long)
     fun seekTo(positionMs: Long)
@@ -240,16 +241,18 @@ class Media3PlayerController(
     }
 
     override fun togglePlayPause() {
-        if (wantsPlayback) {
-            wantsPlayback = false
-            player.pause()
-        } else {
-            wantsPlayback = true
-            if (player.playbackState == Player.STATE_ENDED) {
-                player.seekTo(0L)
-            }
-            player.play()
+        if (wantsPlayback) pause() else play()
+    }
+
+    override fun play() {
+        if (released) return
+        if (_snapshot.value.status is PlaybackStatus.Error) {
+            retry()
+            return
         }
+        wantsPlayback = true
+        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+        player.play()
         syncProgress()
     }
 
