@@ -92,7 +92,9 @@ import com.cinelume.iptv.player.HeroPreviewVideoSurface
 import com.cinelume.iptv.ui.components.CineLumeArtworkSurface
 import com.cinelume.iptv.ui.components.CineLumeBrandMark
 import com.cinelume.iptv.ui.components.CineLumeTitleLogoOrText
+import com.cinelume.iptv.ui.components.HdrBadge
 import com.cinelume.iptv.ui.components.LiveBadge
+import com.cinelume.iptv.ui.components.MediaQualityBadge
 import com.cinelume.iptv.ui.components.QualityBadge
 import com.cinelume.iptv.ui.state.CineLumeUiState
 import com.cinelume.iptv.ui.theme.CinemaCardSurface
@@ -518,15 +520,27 @@ private fun TvHeroSpotlight(
                         QualityBadge(label = genre)
                     }
                 } else {
-                    QualityBadge(label = item.highestQualityLabel, highlighted = true)
-                    QualityBadge(label = item.year.toString())
-                    if (item.durationMinutes > 0) {
-                        QualityBadge(label = formatRuntimeLabel(item.durationMinutes))
+                    item.highestQualityInfo?.let { info ->
+                        MediaQualityBadge(info = info, showOriginHint = true)
+                    }
+                    item.highestHdrFormat?.let { hdr ->
+                        HdrBadge(
+                            hdrFormat = hdr,
+                            isVerified = item.highestQualityInfo?.isHdrVerified == true
+                        )
+                    }
+                    item.effectiveYear?.let { year ->
+                        QualityBadge(label = year.toString())
+                    }
+                    item.effectiveDurationMinutes?.let { minutes ->
+                        QualityBadge(label = formatRuntimeLabel(minutes))
                     }
                     item.rating?.takeIf { it.isNotBlank() }?.let { score ->
                         QualityBadge(label = "★ $score", highlighted = true)
                     }
-                    QualityBadge(label = item.maturityRating)
+                    item.effectiveMaturityRating?.let { rating ->
+                        QualityBadge(label = rating)
+                    }
                     if (item.mediaType == MediaType.SERIES && item.seasons.isNotEmpty()) {
                         QualityBadge(label = "${item.seasons.size} Temp.")
                     }
@@ -822,8 +836,9 @@ private fun TvMediaCard(
                     ) {
                         if (item.mediaType == MediaType.LIVE_CHANNEL) {
                             LiveBadge()
-                        } else {
-                            QualityBadge(label = item.highestQualityLabel)
+                        }
+                        item.highestQualityInfo?.let { info ->
+                            MediaQualityBadge(info = info, compact = true)
                         }
                     }
                 }
@@ -866,8 +881,14 @@ private fun TvMediaCard(
                     val ep = item.activeEpisode!!
                     "T${ep.seasonNumber} E${ep.episodeNumber} • ${ep.title}"
                 }
-                item.mediaType == MediaType.SERIES -> "${item.seasons.size} Temp. • ${item.genres.firstOrNull().orEmpty()}"
-                else -> "${item.year} • ${item.genres.firstOrNull().orEmpty()}"
+                item.mediaType == MediaType.SERIES -> listOfNotNull(
+                    item.seasons.size.takeIf { it > 0 }?.let { "$it Temp." },
+                    item.genres.firstOrNull()?.takeIf { it.isNotBlank() }
+                ).joinToString(" • ")
+                else -> listOfNotNull(
+                    item.effectiveYear?.toString(),
+                    item.genres.firstOrNull()?.takeIf { it.isNotBlank() }
+                ).joinToString(" • ")
             }
             if (subtitle.isNotBlank()) {
                 Text(

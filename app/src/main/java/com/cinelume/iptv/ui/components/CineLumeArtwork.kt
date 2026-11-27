@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +40,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -55,8 +59,10 @@ import coil.size.Scale
 import com.cinelume.iptv.R
 import com.cinelume.iptv.domain.model.ArtPalette
 import com.cinelume.iptv.domain.model.MediaItem
+import com.cinelume.iptv.domain.model.QualityBadgeInfo
 import com.cinelume.iptv.ui.theme.LiveCrimson
 import com.cinelume.iptv.ui.theme.LumeAmber
+import com.cinelume.iptv.ui.theme.LumeSky
 import com.cinelume.iptv.ui.theme.LumeTeal
 import com.cinelume.iptv.ui.theme.ObsidianBase
 import com.cinelume.iptv.ui.theme.OnLumeAmber
@@ -381,6 +387,7 @@ fun QualityBadge(
     modifier: Modifier = Modifier,
     highlighted: Boolean = false
 ) {
+    if (label.isBlank()) return
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
@@ -400,6 +407,81 @@ fun QualityBadge(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = if (highlighted) LumeAmber else TextPrimary,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun MediaQualityBadge(
+    info: QualityBadgeInfo,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    showOriginHint: Boolean = false,
+    badgeTag: String? = null
+) {
+    val originTag = when {
+        !showOriginHint -> null
+        info.isVerified -> stringResource(R.string.quality_verified_tag)
+        info.isDeclared -> stringResource(R.string.quality_declared_tag)
+        else -> null
+    }
+    val baseText = if (compact && !showOriginHint) info.compactLabel else info.label
+    val displayText = if (originTag != null) "$baseText • $originTag" else baseText
+    if (displayText.isBlank()) return
+
+    val bgColor = if (info.isVerified) Color(0xE6081E1D) else Color(0xE61B1408)
+    val borderColor = if (info.isVerified) LumeTeal.copy(alpha = 0.82f) else LumeAmber.copy(alpha = 0.72f)
+    val contentColor = if (info.isVerified) LumeTeal else LumeAmber
+
+    val tagModifier = if (badgeTag != null) modifier.testTag(badgeTag) else modifier
+    Row(
+        modifier = tagModifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(bgColor)
+            .border(1.dp, borderColor, RoundedCornerShape(6.dp))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (info.isVerified) {
+            Icon(
+                imageVector = Icons.Rounded.Verified,
+                contentDescription = stringResource(R.string.quality_verified_tag),
+                tint = LumeTeal,
+                modifier = Modifier.size(12.dp)
+            )
+        }
+        Text(
+            text = displayText,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (info.isVerified) FontWeight.Bold else FontWeight.SemiBold
+            ),
+            color = contentColor,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun HdrBadge(
+    hdrFormat: String,
+    isVerified: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    if (hdrFormat.isBlank()) return
+    val accent = if (isVerified) LumeTeal else LumeSky
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(ObsidianBase.copy(alpha = 0.88f))
+            .border(1.dp, accent.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 7.dp, vertical = 3.dp)
+    ) {
+        Text(
+            text = hdrFormat,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = accent,
             maxLines = 1
         )
     }

@@ -2,6 +2,7 @@ package com.cinelume.iptv.data.remote
 
 import androidx.compose.ui.graphics.Color
 import com.cinelume.iptv.domain.model.ArtPalette
+import com.cinelume.iptv.domain.model.AudioType
 import com.cinelume.iptv.domain.model.Episode
 import com.cinelume.iptv.domain.model.MediaItem
 import com.cinelume.iptv.domain.model.MediaType
@@ -26,7 +27,10 @@ data class RawCatalogEntry(
     val rating: String? = null,
     val addedTimestampMs: Long = 0L,
     val languageHint: String? = null,
-    val httpHeaders: Map<String, String> = emptyMap()
+    val httpHeaders: Map<String, String> = emptyMap(),
+    val durationMinutes: Int? = null,
+    val maturityRating: String? = null,
+    val explicitFormatTag: String? = null
 )
 
 data class RawSeriesHeader(
@@ -40,12 +44,15 @@ data class RawSeriesHeader(
     val rating: String? = null,
     val genres: List<String> = emptyList(),
     val addedTimestampMs: Long = 0L,
-    val seasons: List<Season> = emptyList()
+    val seasons: List<Season> = emptyList(),
+    val durationMinutes: Int? = null,
+    val maturityRating: String? = null
 )
 
 /**
- * Normalizes categories, collapses equivalent movie versions (4K/FHD/HD, Dublado/Legendado)
- * into a single poster with selectable variants, and organizes series into Seasons & Episodes.
+ * Normalizes categories, collapses equivalent movie versions (4K/FHD/HD/SD, Dublado/Legendado)
+ * into a single poster with selectable variants, and organizes series into Seasons & Episodes
+ * without inventing quality, audio, duration, year, or maturity ratings when absent.
  */
 object CatalogGrouper {
 
@@ -54,17 +61,33 @@ object CatalogGrouper {
     )
     private val yearPattern = Regex("\\((19\\d{2}|20\\d{2})\\)|\\[(19\\d{2}|20\\d{2})\\]|\\b(19\\d{2}|20\\d{2})\\b")
     private val tagStripRegex = Regex(
-        pattern = "(?i)(?:\\[[^\\]]*\\]|\\((?:4K|UHD|FHD|HD|SD|DUB|DUBLADO|LEG|LEGENDADO|DUAL|PT-BR|HDR|H265|H\\.265|HEVC|X265|X264|WEB-DL|BLURAY|1080P|2160P|720P|480P|NAC|NACIONAL|SUB)[^)]*\\)|\\b(?:4K|UHD|2160P|FULL\\s*HD|FHD|1080P|720P|480P|HD|SD|HDR10|HDR|DOLBY\\s*VISION|HEVC|H265|H\\.265|X265|X264|WEB-DL|BLURAY|DUBLADO|DUB|LEGENDADO|LEG|SUB|DUAL\\s*AUDIO|DUAL\\s*ÁUDIO|DUAL|PT-BR|PORTUGUES|PORTUGUÊS|NACIONAL|NAC)\\b)"
+        pattern = "(?i)(?:\\[[^\\]]*\\]|\\((?:4K|UHD|FHD|QHD|HD|SD|DUB|DUBLADO|LEG|LEGENDADO|DUAL|PT-BR|HDR10\\+?|HDR|DOLBY\\s*VISION|HLG|H265|H\\.265|HEVC|X265|X264|WEB-DL|BLURAY|2160P|1440P|1080P|720P|576P|480P|360P|NAC|NACIONAL|SUB)[^)]*\\)|\\b(?:4K|UHD|2160P|FULL\\s*HD|FHD|QHD|1440P|1080P|720P|576P|480P|360P|HDTV|HD|SD|HDR10\\+|HDR10|HDR|DOLBY\\s*VISION|HLG|HEVC|H265|H\\.265|X265|X264|WEB-DL|BLURAY|DVDRIP|DUBLADO|DUB|LEGENDADO|LEG|SUBTITLED|SUB|DUAL\\s*AUDIO|DUAL\\s*ÁUDIO|DUAL|PT-BR|PORTUGUES|PORTUGUÊS|NACIONAL|NAC)\\b)"
     )
     private val categoryPrefixRegex = Regex(
-        pattern = "(?i)^(?:VOD|FILMES?|SERIES?|SÉRIES?|CANAIS?|LIVE|TV|BR|PT|EN|LAT|4K|FHD|HD|UHD)\\s*[|\\-–—:>•]+\\s*"
+        pattern = "(?i)^(?:VOD|FILMES?|SERIES?|SÉRIES?|CANAIS?|LIVE|TV|BR|PT|EN|LAT|4K|FHD|QHD|HD|SD|UHD)\\s*[|\\-–—:>•]+\\s*"
     )
     private val categoryQualitySuffixRegex = Regex(
-        pattern = "(?i)\\s*(?:\\[[^\\]]*\\]|\\b(?:4K|UHD|FHD|FULL\\s*HD|HD|SD|HEVC|H265)\\b)\\s*$"
+        pattern = "(?i)\\s*(?:\\[[^\\]]*\\]|\\b(?:4K|UHD|FHD|FULL\\s*HD|QHD|HD|SD|HEVC|H265)\\b)\\s*$"
     )
     private val separatorCleanupRegex = Regex("[|\\-–—_/:]+$")
     private val leadingSeparatorCleanupRegex = Regex("^[|\\-–—_/:]+")
     private val multiSpaceRegex = Regex("\\s+")
+
+    private val uhd4kRegex = Regex("(?i)(?:^|[^A-Z0-9])(?:4K|UHD|2160P?)(?:[^A-Z0-9]|$)")
+    private val fullHdRegex = Regex("(?i)(?:^|[^A-Z0-9])(?:FHD|FULL\\s*HD|1080[PI]?)(?:[^A-Z0-9]|$)")
+    private val hdRegex = Regex("(?i)(?:^|[^A-Z0-9])(?:HD|HDTV|720P?)(?:[^A-Z0-9]|$)")
+    private val sdRegex = Regex("(?i)(?:^|[^A-Z0-9])(?:SD|480P?|576P?|360P?|DVDRIP)(?:[^A-Z0-9]|$)")
+
+    private val dolbyVisionRegex = Regex("(?i)(?:DOLBY\\s*VISION|\\[(?:DV|DOVI)\\]|(?:^|[^A-Z0-9])DOVI(?:[^A-Z0-9]|$))")
+    private val hdr10PlusRegex = Regex("(?i)HDR10\\+")
+    private val hdr10Regex = Regex("(?i)(?:^|[^A-Z0-9])HDR10(?:[^A-Z0-9]|$)")
+    private val hlgRegex = Regex("(?i)(?:^|[^A-Z0-9])HLG(?:[^A-Z0-9]|$)")
+    private val hdrRegex = Regex("(?i)(?:^|[^A-Z0-9])HDR(?:[^A-Z0-9]|$)")
+
+    private val dualAudioRegex = Regex("(?i)\\bDUAL(?:\\s*[ÁA]UDIO)?\\b")
+    private val nacionalAudioRegex = Regex("(?i)\\b(?:NACIONAL|NAC)\\b")
+    private val subtitledAudioRegex = Regex("(?i)(?:\\[L\\]|\\b(?:LEG|LEGENDADO|SUB|SUBTITLED)\\b)")
+    private val dubbedAudioRegex = Regex("(?i)\\b(?:DUB|DUBLADO|PT-?BR|PORTUGU[EÊ]S)\\b")
 
     private val palettePool = listOf(
         ArtPalette(Color(0xFF0E223D), Color(0xFF09111F), Color(0xFFF5A623), 1),
@@ -83,7 +106,7 @@ object CatalogGrouper {
         if (entries.isEmpty() && xtreamSeriesHeaders.isEmpty()) return emptyList()
 
         val liveItems = mutableListOf<MediaItem>()
-        val movieBuckets = linkedMapOf<String, MutableList<RawCatalogEntry>>()
+        val rawMovieBuckets = linkedMapOf<String, MutableList<RawCatalogEntry>>()
         val seriesBuckets = linkedMapOf<String, MutableList<Pair<RawCatalogEntry, Pair<Int, Int>>>>()
 
         var liveCounter = 1
@@ -92,8 +115,10 @@ object CatalogGrouper {
             when (type) {
                 MediaType.LIVE_CHANNEL -> {
                     val chNum = entry.channelNumber ?: liveCounter++
-                    val quality = detectQuality(entry.rawTitle)
-                    val formatTag = detectFormatTag(entry.streamUrl, defaultTag = "STREAM")
+                    val quality = detectQuality(entry.rawTitle, entry.groupTitle)
+                    val hdrFormat = detectHdrFormat(entry.rawTitle, entry.groupTitle)
+                    val audioProfile = detectAudioProfile(entry.rawTitle, "", entry.languageHint)
+                    val formatTag = detectFormatTag(entry.streamUrl, entry.explicitFormatTag)
                     val normalizedCategory = normalizeCategory(entry.groupTitle, fallback = "TV ao Vivo")
                     val id = "${sourceId}_live_${slugify(entry.epgChannelId ?: entry.rawTitle)}_$chNum"
                     liveItems += MediaItem(
@@ -102,9 +127,11 @@ object CatalogGrouper {
                         tagline = normalizedCategory,
                         synopsis = entry.synopsis?.takeIf { it.isNotBlank() }
                             ?: "Transmissão ao vivo ($normalizedCategory).",
-                        year = entry.year ?: 2026,
-                        durationMinutes = 60,
-                        maturityRating = inferMaturityRating(normalizedCategory),
+                        year = entry.year?.takeIf { it in 1901..2100 }
+                            ?: extractYear(entry.rawTitle)
+                            ?: 0,
+                        durationMinutes = entry.durationMinutes?.takeIf { it > 0 } ?: 0,
+                        maturityRating = entry.maturityRating?.trim().orEmpty(),
                         genres = listOf(normalizedCategory),
                         mediaType = MediaType.LIVE_CHANNEL,
                         posterUrl = entry.logoUrl,
@@ -114,10 +141,13 @@ object CatalogGrouper {
                             MediaVariant(
                                 id = "${id}_default",
                                 quality = quality,
-                                audioLabel = "Ao Vivo • $formatTag",
-                                isDubbed = true,
+                                declaredQuality = quality,
+                                audioLabel = audioProfile.label,
+                                isDubbed = audioProfile.isDubbed,
+                                audioType = audioProfile.type,
                                 streamUrl = entry.streamUrl,
                                 formatTag = formatTag,
+                                hdrFormat = hdrFormat,
                                 httpHeaders = entry.httpHeaders
                             )
                         ),
@@ -145,7 +175,26 @@ object CatalogGrouper {
                 MediaType.MOVIE -> {
                     val baseTitle = extractMovieBaseTitle(entry.rawTitle)
                     val key = normalizeKey(baseTitle)
-                    movieBuckets.getOrPut(key) { mutableListOf() }.add(entry)
+                    rawMovieBuckets.getOrPut(key) { mutableListOf() }.add(entry)
+                }
+            }
+        }
+
+        // Preserve single-cover movie grouping while keeping distinct release years separated
+        val movieBuckets = linkedMapOf<String, MutableList<RawCatalogEntry>>()
+        for ((baseKey, entriesInBucket) in rawMovieBuckets) {
+            val explicitYears = entriesInBucket
+                .mapNotNull { it.year?.takeIf { y -> y in 1901..2100 } ?: extractYear(it.rawTitle) }
+                .distinct()
+            if (explicitYears.size <= 1) {
+                movieBuckets[baseKey] = entriesInBucket
+            } else {
+                val primaryYear = explicitYears.first()
+                for (entry in entriesInBucket) {
+                    val entryYear = entry.year?.takeIf { it in 1901..2100 }
+                        ?: extractYear(entry.rawTitle)
+                        ?: primaryYear
+                    movieBuckets.getOrPut("${baseKey}_$entryYear") { mutableListOf() }.add(entry)
                 }
             }
         }
@@ -162,22 +211,36 @@ object CatalogGrouper {
             val cleanTitle = extractMovieBaseTitle(primary.rawTitle)
             val id = "${sourceId}_movie_${key.take(40)}_$idx"
             val variants = grouped.mapIndexed { vIdx, entry ->
-                val quality = detectQuality("${entry.rawTitle} ${entry.groupTitle}")
+                val quality = detectQuality(entry.rawTitle, entry.groupTitle)
+                val hdrFormat = detectHdrFormat(entry.rawTitle, entry.groupTitle)
                 val audioProfile = detectAudioProfile(entry.rawTitle, entry.groupTitle, entry.languageHint)
+                val formatTag = detectFormatTag(entry.streamUrl, entry.explicitFormatTag)
                 MediaVariant(
                     id = "${id}_v$vIdx",
                     quality = quality,
+                    declaredQuality = quality,
                     audioLabel = audioProfile.label,
                     isDubbed = audioProfile.isDubbed,
+                    audioType = audioProfile.type,
                     streamUrl = entry.streamUrl,
-                    formatTag = detectFormatTag(entry.streamUrl, defaultTag = "MP4"),
+                    formatTag = formatTag,
+                    hdrFormat = hdrFormat,
                     httpHeaders = entry.httpHeaders
                 )
             }
-                .sortedWith(compareBy<MediaVariant> { qualityRank(it.quality) }.thenBy { if (it.isDubbed) 0 else 1 })
-                .distinctBy { "${it.quality.name}:${it.isDubbed}:${it.audioLabel}:${it.streamUrl}" }
+                .sortedWith(
+                    compareBy<MediaVariant> { qualityRank(it.effectiveQuality) }
+                        .thenBy { audioOrderRank(it.effectiveAudioType) }
+                )
+                .distinctBy {
+                    "${it.effectiveQuality.name}:${it.effectiveAudioType.name}:${it.audioLabel}:${it.hdrFormat.orEmpty()}:${it.streamUrl}"
+                }
 
-            val detectedYear = grouped.firstNotNullOfOrNull { it.year ?: extractYear(it.rawTitle) } ?: 2025
+            val detectedYear = grouped.firstNotNullOfOrNull {
+                it.year?.takeIf { y -> y in 1901..2100 } ?: extractYear(it.rawTitle)
+            } ?: 0
+            val detectedDuration = grouped.firstNotNullOfOrNull { it.durationMinutes?.takeIf { d -> d > 0 } } ?: 0
+            val detectedMaturity = grouped.firstNotNullOfOrNull { it.maturityRating?.trim()?.takeIf(String::isNotBlank) }.orEmpty()
             val logo = grouped.firstNotNullOfOrNull { it.logoUrl?.takeIf(String::isNotBlank) }
             val backdrop = grouped.firstNotNullOfOrNull { it.backdropUrl?.takeIf(String::isNotBlank) } ?: logo
             val categories = grouped
@@ -186,16 +249,22 @@ object CatalogGrouper {
                 .ifEmpty { listOf("Filmes") }
             val primaryGenre = categories.first()
             val rating = grouped.firstNotNullOfOrNull { it.rating?.takeIf(String::isNotBlank) }
+            val versionLabels = variants.map { it.displayLabel }.filter { it.isNotBlank() }.distinct()
+            val fallbackSynopsis = if (versionLabels.isNotEmpty()) {
+                "$cleanTitle disponível em ${versionLabels.joinToString(", ")}."
+            } else {
+                "$cleanTitle • $primaryGenre."
+            }
 
             MediaItem(
                 id = id,
                 title = cleanTitle,
                 tagline = primaryGenre,
                 synopsis = grouped.firstNotNullOfOrNull { it.synopsis?.takeIf(String::isNotBlank) }
-                    ?: "$cleanTitle disponível em ${variants.joinToString(", ") { it.displayLabel }}.",
+                    ?: fallbackSynopsis,
                 year = detectedYear,
-                durationMinutes = 110,
-                maturityRating = inferMaturityRating(primaryGenre),
+                durationMinutes = detectedDuration,
+                maturityRating = detectedMaturity,
                 genres = categories,
                 mediaType = MediaType.MOVIE,
                 posterUrl = logo,
@@ -227,6 +296,10 @@ object CatalogGrouper {
                         .distinctBy { it.second.second to it.first.streamUrl }
                         .mapIndexed { eIdx, (entry, pair) ->
                             val epNum = pair.second
+                            val epQuality = detectQuality(entry.rawTitle, entry.groupTitle)
+                            val epHdr = detectHdrFormat(entry.rawTitle, entry.groupTitle)
+                            val epFormat = detectFormatTag(entry.streamUrl, entry.explicitFormatTag)
+                            val epDuration = entry.durationMinutes?.takeIf { it > 0 } ?: 0
                             Episode(
                                 id = "${id}_s${seasonNumber}e${epNum}_$eIdx",
                                 seasonNumber = seasonNumber,
@@ -234,9 +307,12 @@ object CatalogGrouper {
                                 title = extractEpisodeTitle(entry.rawTitle, epNum),
                                 synopsis = entry.synopsis?.takeIf { it.isNotBlank() }
                                     ?: "Temporada $seasonNumber, Episódio $epNum de $cleanTitle.",
-                                durationMinutes = 45,
+                                durationMinutes = epDuration,
                                 streamUrl = entry.streamUrl,
-                                httpHeaders = entry.httpHeaders
+                                httpHeaders = entry.httpHeaders,
+                                declaredQuality = epQuality,
+                                hdrFormat = epHdr,
+                                declaredFormatTag = epFormat
                             )
                         }
                     Season(
@@ -246,15 +322,26 @@ object CatalogGrouper {
                     )
                 }
 
+            val seriesYear = grouped.firstNotNullOfOrNull {
+                it.first.year?.takeIf { y -> y in 1901..2100 } ?: extractYear(it.first.rawTitle)
+            } ?: 0
+            val seriesDuration = seasons.asSequence()
+                .flatMap { it.episodes.asSequence() }
+                .mapNotNull { it.durationMinutes.takeIf { d -> d > 0 } }
+                .firstOrNull() ?: 0
+            val seriesMaturity = grouped.firstNotNullOfOrNull {
+                it.first.maturityRating?.trim()?.takeIf(String::isNotBlank)
+            }.orEmpty()
+
             MediaItem(
                 id = id,
                 title = cleanTitle,
                 tagline = "${seasons.size} Temporada(s)",
                 synopsis = primary.synopsis?.takeIf { it.isNotBlank() }
                     ?: "$cleanTitle com ${seasons.size} temporada(s) organizadas por episódio.",
-                year = primary.year ?: extractYear(primary.rawTitle) ?: 2025,
-                durationMinutes = 45,
-                maturityRating = inferMaturityRating(categories.first()),
+                year = seriesYear,
+                durationMinutes = seriesDuration,
+                maturityRating = seriesMaturity,
                 genres = categories,
                 mediaType = MediaType.SERIES,
                 posterUrl = logo,
@@ -280,15 +367,24 @@ object CatalogGrouper {
                 .distinct()
                 .ifEmpty { listOf("Séries") }
             val id = "${sourceId}_xseries_${slugify(header.seriesId)}_${slugify(cleanTitle).take(24)}"
+            val seriesYear = header.year?.takeIf { it in 1901..2100 }
+                ?: extractYear(header.title)
+                ?: 0
+            val seriesDuration = header.durationMinutes?.takeIf { it > 0 }
+                ?: header.seasons.asSequence()
+                    .flatMap { it.episodes.asSequence() }
+                    .mapNotNull { it.durationMinutes.takeIf { d -> d > 0 } }
+                    .firstOrNull()
+                ?: 0
             MediaItem(
                 id = id,
                 title = cleanTitle,
                 tagline = if (header.seasons.isNotEmpty()) "${header.seasons.size} Temporada(s)" else normalizedCat,
                 synopsis = header.synopsis?.takeIf { it.isNotBlank() }
                     ?: "$cleanTitle • Série disponível na fonte Xtream.",
-                year = header.year ?: extractYear(header.title) ?: 2025,
-                durationMinutes = 45,
-                maturityRating = inferMaturityRating(genres.first()),
+                year = seriesYear,
+                durationMinutes = seriesDuration,
+                maturityRating = header.maturityRating?.trim().orEmpty(),
                 genres = genres,
                 mediaType = MediaType.SERIES,
                 posterUrl = header.posterUrl,
@@ -358,29 +454,63 @@ object CatalogGrouper {
         return cleaned.ifBlank { fallback }
     }
 
-    fun detectQuality(rawTitle: String): VideoQuality {
-        val upper = rawTitle.uppercase(Locale.ROOT)
+    fun detectQuality(rawTitle: String, groupTitle: String = ""): VideoQuality {
+        detectQualityFromText(rawTitle).takeIf { it != VideoQuality.UNKNOWN }?.let { return it }
+        if (groupTitle.isNotBlank()) {
+            detectQualityFromText(groupTitle).takeIf { it != VideoQuality.UNKNOWN }?.let { return it }
+        }
+        return VideoQuality.UNKNOWN
+    }
+
+    private fun detectQualityFromText(text: String): VideoQuality = when {
+        uhd4kRegex.containsMatchIn(text) -> VideoQuality.UHD_4K
+        fullHdRegex.containsMatchIn(text) -> VideoQuality.FULL_HD
+        hdRegex.containsMatchIn(text) -> VideoQuality.HD
+        sdRegex.containsMatchIn(text) -> VideoQuality.SD
+        else -> VideoQuality.UNKNOWN
+    }
+
+    fun detectHdrFormat(rawTitle: String, groupTitle: String = ""): String? {
+        val combined = if (groupTitle.isBlank()) rawTitle else "$rawTitle $groupTitle"
         return when {
-            upper.contains("4K") || upper.contains("UHD") || upper.contains("2160") -> VideoQuality.UHD_4K
-            upper.contains("FHD") || upper.contains("FULL HD") || upper.contains("1080") -> VideoQuality.FULL_HD
-            else -> VideoQuality.HD
+            dolbyVisionRegex.containsMatchIn(combined) -> "Dolby Vision"
+            hdr10PlusRegex.containsMatchIn(combined) -> "HDR10+"
+            hdr10Regex.containsMatchIn(combined) -> "HDR10"
+            hlgRegex.containsMatchIn(combined) -> "HLG"
+            hdrRegex.containsMatchIn(combined) -> "HDR"
+            else -> null
         }
     }
 
-    private data class AudioProfile(val label: String, val isDubbed: Boolean)
+    private data class AudioProfile(
+        val label: String,
+        val isDubbed: Boolean,
+        val type: AudioType
+    )
 
     private fun detectAudioProfile(
         rawTitle: String,
         groupTitle: String,
         languageHint: String?
     ): AudioProfile {
-        val combined = "$rawTitle $groupTitle ${languageHint.orEmpty()}".uppercase(Locale.ROOT)
+        val combined = "$rawTitle $groupTitle ${languageHint.orEmpty()}"
         return when {
-            combined.contains("DUAL") -> AudioProfile("Dual Áudio", true)
-            combined.contains("NACIONAL") || combined.contains("NAC") -> AudioProfile("Nacional PT-BR", true)
-            (combined.contains("LEG") || combined.contains("LEGENDADO") || combined.contains("SUB")) &&
-                !combined.contains("DUB") -> AudioProfile("Legendado", false)
-            else -> AudioProfile("Dublado PT-BR", true)
+            dualAudioRegex.containsMatchIn(combined) ->
+                AudioProfile("Dual Áudio", true, AudioType.DUAL)
+            nacionalAudioRegex.containsMatchIn(combined) ->
+                AudioProfile("Nacional PT-BR", true, AudioType.DUBBED)
+            subtitledAudioRegex.containsMatchIn(combined) && !dubbedAudioRegex.containsMatchIn(combined) ->
+                AudioProfile("Legendado", false, AudioType.SUBTITLED)
+            dubbedAudioRegex.containsMatchIn(combined) ->
+                AudioProfile("Dublado PT-BR", true, AudioType.DUBBED)
+            !languageHint.isNullOrBlank() -> {
+                val hint = languageHint.trim()
+                val isPt = hint.equals("pt", ignoreCase = true) ||
+                    hint.equals("pt-br", ignoreCase = true) ||
+                    hint.equals("por", ignoreCase = true)
+                AudioProfile(hint.uppercase(Locale.ROOT), isPt, AudioType.ORIGINAL)
+            }
+            else -> AudioProfile("", false, AudioType.UNKNOWN)
         }
     }
 
@@ -427,22 +557,24 @@ object CatalogGrouper {
             (match.groups[1]?.value ?: match.groups[2]?.value ?: match.groups[3]?.value)?.toIntOrNull()
         }
 
-    private fun inferMaturityRating(category: String): String {
-        val lower = category.lowercase(Locale.ROOT)
-        return when {
-            lower.contains("infantil") || lower.contains("kids") || lower.contains("anima") -> "L"
-            lower.contains("terror") || lower.contains("adult") || lower.contains("suspense") -> "16+"
-            else -> "12+"
-        }
-    }
-
     private fun qualityRank(quality: VideoQuality): Int = when (quality) {
         VideoQuality.UHD_4K -> 0
         VideoQuality.FULL_HD -> 1
         VideoQuality.HD -> 2
+        VideoQuality.SD -> 3
+        VideoQuality.UNKNOWN -> 4
     }
 
-    private fun detectFormatTag(url: String, defaultTag: String = "MP4"): String {
+    private fun audioOrderRank(type: AudioType): Int = when (type) {
+        AudioType.DUAL -> 0
+        AudioType.DUBBED -> 1
+        AudioType.SUBTITLED -> 2
+        AudioType.ORIGINAL -> 3
+        AudioType.UNKNOWN -> 4
+    }
+
+    internal fun detectFormatTag(url: String, explicitFormatTag: String? = null): String {
+        explicitFormatTag?.trim()?.takeIf { it.isNotBlank() }?.let { return it.uppercase(Locale.ROOT) }
         val cleanPath = url.substringBefore('|').substringBefore('?').lowercase(Locale.ROOT)
         return when {
             cleanPath.endsWith(".m3u8") || cleanPath.contains("/hls") -> "HLS"
@@ -450,7 +582,8 @@ object CatalogGrouper {
             cleanPath.endsWith(".ts") -> "MPEG-TS"
             cleanPath.endsWith(".mkv") -> "MKV"
             cleanPath.endsWith(".mp4") -> "MP4"
-            else -> defaultTag
+            cleanPath.endsWith(".avi") -> "AVI"
+            else -> ""
         }
     }
 

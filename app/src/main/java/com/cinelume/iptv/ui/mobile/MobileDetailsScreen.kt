@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -76,7 +78,9 @@ import com.cinelume.iptv.ui.components.CineLumeArtworkSurface
 import com.cinelume.iptv.ui.components.CineLumeCastAvatar
 import com.cinelume.iptv.ui.components.CineLumeEpisodeStill
 import com.cinelume.iptv.ui.components.CineLumeTitleLogoOrText
+import com.cinelume.iptv.ui.components.HdrBadge
 import com.cinelume.iptv.ui.components.LiveBadge
+import com.cinelume.iptv.ui.components.MediaQualityBadge
 import com.cinelume.iptv.ui.components.QualityBadge
 import com.cinelume.iptv.ui.theme.CinemaCardSurface
 import com.cinelume.iptv.ui.theme.CinemaOutline
@@ -228,11 +232,23 @@ fun MobileDetailsScreen(
                                 QualityBadge(label = "CH ${ch.toString().padStart(2, '0')}", highlighted = true)
                             }
                         } else {
-                            QualityBadge(label = item.highestQualityLabel, highlighted = true)
-                            QualityBadge(label = item.year.toString())
-                            QualityBadge(label = item.maturityRating)
-                            if (item.durationMinutes > 0) {
-                                QualityBadge(label = "${item.durationMinutes} min")
+                            item.highestQualityInfo?.let { info ->
+                                MediaQualityBadge(info = info, showOriginHint = true)
+                            }
+                            item.highestHdrFormat?.let { hdr ->
+                                HdrBadge(
+                                    hdrFormat = hdr,
+                                    isVerified = item.highestQualityInfo?.isHdrVerified == true
+                                )
+                            }
+                            item.effectiveYear?.let { year ->
+                                QualityBadge(label = year.toString())
+                            }
+                            item.effectiveMaturityRating?.let { rating ->
+                                QualityBadge(label = rating)
+                            }
+                            item.effectiveDurationMinutes?.let { minutes ->
+                                QualityBadge(label = "$minutes min")
                             }
                             item.rating?.takeIf { it.isNotBlank() }?.let { rating ->
                                 QualityBadge(label = "★ $rating", highlighted = true)
@@ -416,8 +432,12 @@ fun MobileDetailsScreen(
                                 color = TextPrimary
                             )
                             selectedVariant?.let { current ->
+                                val selectedIdx = visibleVariants.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
+                                val labelText = current.displayLabel.ifBlank {
+                                    stringResource(R.string.details_version_fallback, selectedIdx + 1)
+                                }
                                 Text(
-                                    text = stringResource(R.string.details_selected_version, current.displayLabel),
+                                    text = stringResource(R.string.details_selected_version, labelText),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = LumeAmber
                                 )
@@ -470,12 +490,24 @@ fun MobileDetailsScreen(
                             contentPadding = PaddingValues(horizontal = 18.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(visibleVariants, key = { it.id }) { variant ->
+                            itemsIndexed(visibleVariants, key = { _, v -> v.id }) { index, variant ->
                                 val selected = variant.id == selectedVariant?.id
+                                val chipLabel = variant.displayLabel.ifBlank {
+                                    stringResource(R.string.details_version_fallback, index + 1)
+                                }
                                 FilterChip(
                                     selected = selected,
                                     onClick = { selectedVariantId = variant.id },
-                                    label = { Text(text = variant.displayLabel) },
+                                    leadingIcon = if (variant.isQualityVerified) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Verified,
+                                                contentDescription = stringResource(R.string.quality_verified_tag),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    label = { Text(text = chipLabel) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = LumeAmber.copy(alpha = 0.22f),
                                         selectedLabelColor = LumeAmber,
@@ -709,18 +741,23 @@ private fun MobileTechnicalInfoCard(
     item: MediaItem,
     selectedVariant: MediaVariant?
 ) {
+    val qualityInfo = selectedVariant?.qualityBadgeInfo ?: item.highestQualityInfo
+    val hdrFormat = selectedVariant?.hdrFormat?.takeIf { it.isNotBlank() } ?: item.highestHdrFormat
+    val isHdrVerified = selectedVariant?.isHdrVerified ?: (qualityInfo?.isHdrVerified == true)
     val badges = buildList {
-        add(selectedVariant?.quality?.shortLabel ?: item.highestQualityLabel)
-        selectedVariant?.formatTag?.takeIf { it.isNotBlank() }?.let { add(it) }
-        add(item.availableLanguagesSummary)
+        selectedVariant?.effectiveFormatTag?.let { add(it) }
+        val audio = selectedVariant?.effectiveAudioLabel ?: item.availableLanguagesSummary
+        audio?.takeIf { it.isNotBlank() }?.let { add(it) }
         item.releaseDateIso?.takeIf { it.isNotBlank() }?.let { add(it) }
-            ?: add(item.year.toString())
-        if (item.durationMinutes > 0) add("${item.durationMinutes} min")
-        add(item.maturityRating)
+            ?: item.effectiveYear?.let { add(it.toString()) }
+        item.effectiveDurationMinutes?.let { add("$it min") }
+        item.effectiveMaturityRating?.let { add(it) }
         item.voteAverage?.takeIf { it > 0.0 }?.let { score ->
             add("TMDB ★ ${"%.1f".format(score)}")
         }
     }.distinct()
+
+    if (qualityInfo == null && hdrFormat == null && badges.isEmpty()) return
 
     Column(
         modifier = Modifier
@@ -740,8 +777,14 @@ private fun MobileTechnicalInfoCard(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            badges.forEachIndexed { idx, label ->
-                QualityBadge(label = label, highlighted = idx == 0)
+            qualityInfo?.let { info ->
+                MediaQualityBadge(info = info, showOriginHint = true)
+            }
+            hdrFormat?.let { hdr ->
+                HdrBadge(hdrFormat = hdr, isVerified = isHdrVerified)
+            }
+            badges.forEach { label ->
+                QualityBadge(label = label, highlighted = false)
             }
         }
     }
@@ -811,16 +854,26 @@ private fun MobileEpisodeRow(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = stringResource(R.string.details_episode_code, episode.seasonNumber, episode.episodeNumber),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = LumeAmber
-                    )
-                    Text(
-                        text = "${episode.durationMinutes} min",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.details_episode_code, episode.seasonNumber, episode.episodeNumber),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = LumeAmber
+                        )
+                        episode.qualityBadgeInfo?.let { info ->
+                            MediaQualityBadge(info = info, compact = true)
+                        }
+                    }
+                    episode.effectiveDurationMinutes?.let { minutes ->
+                        Text(
+                            text = "$minutes min",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
                 }
                 Text(
                     text = episode.title,
@@ -952,12 +1005,18 @@ private fun MobileRelatedContentRail(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = related.rating?.let { "${related.year} • ★ $it" } ?: related.year.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted,
-                            maxLines = 1
-                        )
+                        val relatedMeta = listOfNotNull(
+                            related.effectiveYear?.toString(),
+                            related.rating?.takeIf { it.isNotBlank() }?.let { "★ $it" }
+                        ).joinToString(" • ")
+                        if (relatedMeta.isNotBlank()) {
+                            Text(
+                                text = relatedMeta,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }

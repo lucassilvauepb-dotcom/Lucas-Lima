@@ -28,6 +28,8 @@ object M3uParser {
     fun parse(sourceId: String, reader: BufferedReader): M3uParseResult {
         var discoveredEpgUrl: String? = null
         var pendingTitle: String? = null
+        var pendingDurationMinutes: Int? = null
+        var pendingExplicitFormatTag: String? = null
         var pendingAttrs: Map<String, String> = emptyMap()
         var pendingExtGrp: String? = null
         val pendingHeaders = linkedMapOf<String, String>()
@@ -60,9 +62,11 @@ object M3uParser {
                     line.startsWith("#EXTINF", ignoreCase = true) -> {
                         pendingAttrs = extractAttributes(line)
                         pendingExtGrp = null
+                        pendingExplicitFormatTag = null
                         pendingHeaders.clear()
                         // Preserve inline VLC/Kodi attributes if present on #EXTINF
                         applyVlcAttributesFromExtInf(pendingAttrs, pendingHeaders)
+                        pendingDurationMinutes = extractExtInfDurationMinutes(line)
                         val commaIndex = line.indexOf(',')
                         val titleAfterComma = if (commaIndex >= 0 && commaIndex + 1 < line.length) {
                             line.substring(commaIndex + 1).trim()
@@ -84,7 +88,9 @@ object M3uParser {
                     }
 
                     line.startsWith("#KODIPROP:", ignoreCase = true) -> {
-                        parseKodiProp(line.substringAfter(':'), pendingHeaders)
+                        parseKodiProp(line.substringAfter(':'), pendingHeaders)?.let { formatHint ->
+                            pendingExplicitFormatTag = formatHint
+                        }
                     }
 
                     line.startsWith("#") -> {
@@ -111,10 +117,14 @@ object M3uParser {
                                 epgChannelId = pendingAttrs["tvg-id"]?.takeIf { it.isNotBlank() },
                                 channelNumber = pendingAttrs["tvg-chno"]?.toIntOrNull(),
                                 languageHint = pendingAttrs["tvg-language"]?.takeIf { it.isNotBlank() },
-                                httpHeaders = combinedHeaders
+                                httpHeaders = combinedHeaders,
+                                durationMinutes = pendingDurationMinutes,
+                                explicitFormatTag = pendingExplicitFormatTag
                             )
                         }
                         pendingTitle = null
+                        pendingDurationMinutes = null
+                        pendingExplicitFormatTag = null
                         pendingAttrs = emptyMap()
                         pendingExtGrp = null
                         pendingHeaders.clear()
@@ -128,6 +138,16 @@ object M3uParser {
             items = grouped,
             discoveredEpgUrl = discoveredEpgUrl
         )
+    }
+
+    private fun extractExtInfDurationMinutes(line: String): Int? {
+        val afterColon = line.substringAfter(':', "").trimStart()
+        val rawNumber = afterColon
+            .takeWhile { it == '-' || it.isDigit() || it == '.' }
+            .toDoubleOrNull()
+            ?: return null
+        val seconds = rawNumber.toInt()
+        return if (seconds >= 60) seconds / 60 else null
     }
 
     private fun applyVlcAttributesFromExtInf(
@@ -163,9 +183,9 @@ object M3uParser {
         }
     }
 
-    private fun parseKodiProp(directive: String, target: MutableMap<String, String>) {
+    private fun parseKodiProp(directive: String, target: MutableMap<String, String>): String? {
         val eqIdx = directive.indexOf('=')
-        if (eqIdx <= 0 || eqIdx >= directive.lastIndex) return
+        if (eqIdx <= 0 || eqIdx >= directive.lastIndex) return null
         val key = directive.substring(0, eqIdx).trim().lowercase(Locale.ROOT)
         val rawValue = directive.substring(eqIdx + 1).trim()
         if (key == "inputstream.adaptive.stream_headers" ||
@@ -175,7 +195,14 @@ object M3uParser {
             parsed.forEach { (headerName, headerVal) ->
                 target[headerName] = headerVal
             }
+        } else if (key == "inputstream.adaptive.manifest_type") {
+            return when (rawValue.lowercase(Locale.ROOT)) {
+                "mpd", "dash" -> "DASH"
+                "hls" -> "HLS"
+                else -> null
+            }
         }
+        return null
     }
 
     private fun extractAttributes(line: String): Map<String, String> {

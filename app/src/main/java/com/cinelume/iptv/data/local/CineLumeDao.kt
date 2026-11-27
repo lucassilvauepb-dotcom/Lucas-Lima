@@ -60,11 +60,25 @@ interface CineLumeDao {
     @Query("SELECT * FROM cached_media WHERE id = :mediaId AND sourceId = :sourceId LIMIT 1")
     suspend fun getCachedMediaById(sourceId: String, mediaId: String): CachedMediaEntity?
 
+    @Query("SELECT * FROM cached_media WHERE sourceId = :sourceId")
+    suspend fun getAllCachedMediaForSource(sourceId: String): List<CachedMediaEntity>
+
     @Query("SELECT * FROM cached_media WHERE sourceId = :sourceId AND xtreamSeriesId IS NOT NULL")
     suspend fun getCachedXtreamSeries(sourceId: String): List<CachedMediaEntity>
 
     @Query("UPDATE cached_media SET seasonsJson = :seasonsJson, tagline = :tagline WHERE id = :mediaId AND sourceId = :sourceId")
     suspend fun updateMediaSeasons(sourceId: String, mediaId: String, seasonsJson: String, tagline: String)
+
+    @Query("UPDATE cached_media SET seasonsJson = :seasonsJson WHERE id = :mediaId AND sourceId = :sourceId")
+    suspend fun updateMediaSeasonsJson(sourceId: String, mediaId: String, seasonsJson: String)
+
+    @Query("UPDATE cached_media SET variantsJson = :variantsJson, durationMinutes = :durationMinutes WHERE id = :mediaId AND sourceId = :sourceId")
+    suspend fun updateMediaVariantsAndDuration(
+        sourceId: String,
+        mediaId: String,
+        variantsJson: String,
+        durationMinutes: Int
+    )
 
     @Query("SELECT COUNT(*) FROM cached_media WHERE sourceId = :sourceId")
     suspend fun countCachedMedia(sourceId: String): Int

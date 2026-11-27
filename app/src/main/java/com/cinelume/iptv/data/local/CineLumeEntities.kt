@@ -6,6 +6,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.cinelume.iptv.domain.model.ArtPalette
+import com.cinelume.iptv.domain.model.AudioType
 import com.cinelume.iptv.domain.model.EpgProgram
 import com.cinelume.iptv.domain.model.Episode
 import com.cinelume.iptv.domain.model.IptvSource
@@ -387,17 +388,27 @@ private fun decodeHeadersJson(obj: JSONObject?): Map<String, String> {
     return result
 }
 
-private fun encodeVariants(variants: List<MediaVariant>): String {
+internal fun encodeVariants(variants: List<MediaVariant>): String {
     val array = JSONArray()
     variants.forEach { v ->
         array.put(
             JSONObject().apply {
                 put("id", v.id)
-                put("quality", v.quality.name)
+                put("quality", v.effectiveQuality.name)
+                put("declaredQuality", v.effectiveDeclaredQuality.name)
                 put("audioLabel", v.audioLabel)
+                put("audioType", v.effectiveAudioType.name)
                 put("isDubbed", v.isDubbed)
                 put("streamUrl", v.streamUrl)
                 put("formatTag", v.formatTag)
+                put("verifiedQuality", v.verifiedQuality.name)
+                put("verifiedWidth", v.verifiedWidth)
+                put("verifiedHeight", v.verifiedHeight)
+                v.hdrFormat?.takeIf { it.isNotBlank() }?.let { put("hdrFormat", it) }
+                put("isHdrVerified", v.isHdrVerified)
+                v.verifiedAudioLabel?.takeIf { it.isNotBlank() }?.let { put("verifiedAudioLabel", it) }
+                v.verifiedFormatTag?.takeIf { it.isNotBlank() }?.let { put("verifiedFormatTag", it) }
+                put("verifiedAtMs", v.verifiedAtMs)
                 encodeHeadersJson(v.httpHeaders)?.let { put("httpHeaders", it) }
             }
         )
@@ -405,7 +416,7 @@ private fun encodeVariants(variants: List<MediaVariant>): String {
     return array.toString()
 }
 
-private fun decodeVariants(json: String): List<MediaVariant> = runCatching {
+internal fun decodeVariants(json: String): List<MediaVariant> = runCatching {
     val arr = JSONArray(json)
     List(arr.length()) { idx ->
         val obj = arr.getJSONObject(idx)
@@ -416,14 +427,32 @@ private fun decodeVariants(json: String): List<MediaVariant> = runCatching {
             base = endpoint.headers,
             override = storedHeaders
         )
+        val parsedQuality = VideoQuality.entries.find { it.name == obj.optString("quality") }
+            ?: VideoQuality.UNKNOWN
+        val declaredQuality = VideoQuality.entries.find { it.name == obj.optString("declaredQuality") }
+            ?: parsedQuality
+        val verifiedQuality = VideoQuality.entries.find { it.name == obj.optString("verifiedQuality") }
+            ?: VideoQuality.UNKNOWN
+        val audioType = AudioType.entries.find { it.name == obj.optString("audioType") }
+            ?: AudioType.UNKNOWN
         MediaVariant(
             id = obj.optString("id"),
-            quality = VideoQuality.entries.find { it.name == obj.optString("quality") } ?: VideoQuality.HD,
-            audioLabel = obj.optString("audioLabel", "Dublado"),
-            isDubbed = obj.optBoolean("isDubbed", true),
+            quality = declaredQuality,
+            audioLabel = obj.optString("audioLabel", ""),
+            isDubbed = obj.optBoolean("isDubbed", false),
             streamUrl = endpoint.url,
-            formatTag = obj.optString("formatTag", "MP4"),
-            httpHeaders = mergedHeaders
+            formatTag = obj.optString("formatTag", ""),
+            httpHeaders = mergedHeaders,
+            declaredQuality = declaredQuality,
+            verifiedQuality = verifiedQuality,
+            verifiedWidth = obj.optInt("verifiedWidth", 0),
+            verifiedHeight = obj.optInt("verifiedHeight", 0),
+            hdrFormat = obj.optString("hdrFormat", "").takeIf { it.isNotBlank() && !it.equals("null", true) },
+            isHdrVerified = obj.optBoolean("isHdrVerified", false),
+            verifiedAudioLabel = obj.optString("verifiedAudioLabel", "").takeIf { it.isNotBlank() && !it.equals("null", true) },
+            verifiedFormatTag = obj.optString("verifiedFormatTag", "").takeIf { it.isNotBlank() && !it.equals("null", true) },
+            verifiedAtMs = obj.optLong("verifiedAtMs", 0L),
+            audioType = audioType
         )
     }
 }.getOrDefault(emptyList())
@@ -443,6 +472,17 @@ internal fun encodeSeasons(seasons: List<Season>): String {
                     put("durationMinutes", ep.durationMinutes)
                     put("streamUrl", ep.streamUrl)
                     put("totalDurationMs", ep.totalDurationMs)
+                    ep.stillUrl?.takeIf { it.isNotBlank() }?.let { put("stillUrl", it) }
+                    put("declaredQuality", ep.declaredQuality.name)
+                    put("verifiedQuality", ep.verifiedQuality.name)
+                    put("verifiedWidth", ep.verifiedWidth)
+                    put("verifiedHeight", ep.verifiedHeight)
+                    ep.hdrFormat?.takeIf { it.isNotBlank() }?.let { put("hdrFormat", it) }
+                    put("isHdrVerified", ep.isHdrVerified)
+                    ep.verifiedAudioLabel?.takeIf { it.isNotBlank() }?.let { put("verifiedAudioLabel", it) }
+                    ep.verifiedFormatTag?.takeIf { it.isNotBlank() }?.let { put("verifiedFormatTag", it) }
+                    put("verifiedAtMs", ep.verifiedAtMs)
+                    if (ep.declaredFormatTag.isNotBlank()) put("declaredFormatTag", ep.declaredFormatTag)
                     encodeHeadersJson(ep.httpHeaders)?.let { put("httpHeaders", it) }
                 }
             )
@@ -465,7 +505,7 @@ internal fun decodeSeasons(json: String): List<Season> = runCatching {
         val epsArr = sObj.optJSONArray("episodes") ?: JSONArray()
         val episodes = List(epsArr.length()) { eIdx ->
             val eObj = epsArr.getJSONObject(eIdx)
-            val durationMin = eObj.optInt("durationMinutes", 45)
+            val durationMin = eObj.optInt("durationMinutes", 0).coerceAtLeast(0)
             val rawUrl = repairLegacyCachedStreamUrl(eObj.optString("streamUrl"))
             val endpoint = com.cinelume.iptv.data.remote.CredentialRedactor.parseStreamEndpoint(rawUrl)
             val storedHeaders = decodeHeadersJson(eObj.optJSONObject("httpHeaders"))
@@ -473,6 +513,7 @@ internal fun decodeSeasons(json: String): List<Season> = runCatching {
                 base = endpoint.headers,
                 override = storedHeaders
             )
+            val defaultDurationMs = if (durationMin > 0) durationMin * 60_000L else 0L
             Episode(
                 id = eObj.optString("id"),
                 seasonNumber = eObj.optInt("seasonNumber", 1),
@@ -481,8 +522,21 @@ internal fun decodeSeasons(json: String): List<Season> = runCatching {
                 synopsis = eObj.optString("synopsis"),
                 durationMinutes = durationMin,
                 streamUrl = endpoint.url,
-                totalDurationMs = eObj.optLong("totalDurationMs", durationMin * 60_000L),
-                httpHeaders = mergedHeaders
+                totalDurationMs = eObj.optLong("totalDurationMs", defaultDurationMs),
+                stillUrl = eObj.optString("stillUrl", "").takeIf { it.isNotBlank() && !it.equals("null", true) },
+                httpHeaders = mergedHeaders,
+                declaredQuality = VideoQuality.entries.find { it.name == eObj.optString("declaredQuality") }
+                    ?: VideoQuality.UNKNOWN,
+                verifiedQuality = VideoQuality.entries.find { it.name == eObj.optString("verifiedQuality") }
+                    ?: VideoQuality.UNKNOWN,
+                verifiedWidth = eObj.optInt("verifiedWidth", 0),
+                verifiedHeight = eObj.optInt("verifiedHeight", 0),
+                hdrFormat = eObj.optString("hdrFormat", "").takeIf { it.isNotBlank() && !it.equals("null", true) },
+                isHdrVerified = eObj.optBoolean("isHdrVerified", false),
+                verifiedAudioLabel = eObj.optString("verifiedAudioLabel", "").takeIf { it.isNotBlank() && !it.equals("null", true) },
+                verifiedFormatTag = eObj.optString("verifiedFormatTag", "").takeIf { it.isNotBlank() && !it.equals("null", true) },
+                verifiedAtMs = eObj.optLong("verifiedAtMs", 0L),
+                declaredFormatTag = eObj.optString("declaredFormatTag", "")
             )
         }
         Season(

@@ -29,6 +29,7 @@ import com.cinelume.iptv.domain.model.MediaType
 import com.cinelume.iptv.domain.model.MediaVariant
 import com.cinelume.iptv.domain.model.MobileCatalogFilter
 import com.cinelume.iptv.domain.model.PlaybackRequest
+import com.cinelume.iptv.domain.model.PlaybackVerifiedTelemetry
 import com.cinelume.iptv.domain.model.SectionPreference
 import com.cinelume.iptv.domain.model.SourceType
 import com.cinelume.iptv.domain.model.SyncBannerState
@@ -39,6 +40,7 @@ import com.cinelume.iptv.domain.model.TmdbEpisodeMetadata
 import com.cinelume.iptv.domain.model.TmdbImageQuality
 import com.cinelume.iptv.domain.model.TmdbSettings
 import com.cinelume.iptv.domain.model.UserProfile
+import com.cinelume.iptv.domain.model.VideoQuality
 import com.cinelume.iptv.domain.model.WatchHistoryEntry
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -746,6 +748,24 @@ class CineLumeViewModel(
         }
     }
 
+    fun onPlaybackTelemetryVerified(
+        mediaId: String,
+        variantId: String?,
+        episodeId: String?,
+        telemetry: PlaybackVerifiedTelemetry
+    ) {
+        val sourceId = uiState.value.activeSource?.id ?: return
+        viewModelScope.launch {
+            catalogRepository.updateVerifiedPlaybackTelemetry(
+                sourceId = sourceId,
+                mediaId = mediaId,
+                variantId = variantId,
+                episodeId = episodeId,
+                telemetry = telemetry
+            )
+        }
+    }
+
     fun clearHistory() {
         val profileId = uiState.value.activeProfile.id
         viewModelScope.launch {
@@ -1167,7 +1187,12 @@ class CineLumeViewModel(
                         variantId = variant.id,
                         fallbackStreamUrls = fallbacks,
                         httpHeaders = variant.httpHeaders,
-                        fallbackStreamHeaders = fallbackHeaders
+                        fallbackStreamHeaders = fallbackHeaders,
+                        declaredQualityLabel = variant.effectiveDeclaredQuality
+                            .takeIf { it != VideoQuality.UNKNOWN }?.shortLabel,
+                        declaredHdrFormat = variant.hdrFormat?.takeIf { it.isNotBlank() },
+                        declaredAudioLabel = variant.audioLabel.takeIf { it.isNotBlank() },
+                        formatTag = variant.effectiveFormatTag
                     )
                 }
                 MediaType.SERIES -> {
@@ -1185,7 +1210,13 @@ class CineLumeViewModel(
                         startPositionMs = item.resolveResumePositionMs(episode.id),
                         episodeId = episode.id,
                         fallbackStreamUrls = fallbacks,
-                        httpHeaders = episode.httpHeaders
+                        httpHeaders = episode.httpHeaders,
+                        declaredQualityLabel = episode.declaredQuality
+                            .takeIf { it != VideoQuality.UNKNOWN }?.shortLabel,
+                        declaredHdrFormat = episode.hdrFormat?.takeIf { it.isNotBlank() },
+                        declaredAudioLabel = episode.verifiedAudioLabel?.takeIf { it.isNotBlank() },
+                        formatTag = episode.verifiedFormatTag
+                            ?: episode.declaredFormatTag.takeIf { it.isNotBlank() }
                     )
                 }
                 MediaType.LIVE_CHANNEL -> {
@@ -1208,7 +1239,12 @@ class CineLumeViewModel(
                         variantId = variant.id,
                         fallbackStreamUrls = fallbacks,
                         httpHeaders = variant.httpHeaders,
-                        fallbackStreamHeaders = fallbackHeaders
+                        fallbackStreamHeaders = fallbackHeaders,
+                        declaredQualityLabel = variant.effectiveDeclaredQuality
+                            .takeIf { it != VideoQuality.UNKNOWN }?.shortLabel,
+                        declaredHdrFormat = variant.hdrFormat?.takeIf { it.isNotBlank() },
+                        declaredAudioLabel = variant.audioLabel.takeIf { it.isNotBlank() },
+                        formatTag = variant.effectiveFormatTag
                     )
                 }
             }

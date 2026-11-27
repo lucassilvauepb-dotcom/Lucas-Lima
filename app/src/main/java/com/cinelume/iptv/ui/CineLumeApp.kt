@@ -351,7 +351,8 @@ fun CineLumeApp(
                                 onSwitchChannel = { offset ->
                                     viewModel.switchLiveChannel(destination.request, offset)
                                 },
-                                onBack = { viewModel.navigateBack() }
+                                onBack = { viewModel.navigateBack() },
+                                onTelemetryVerified = viewModel::onPlaybackTelemetryVerified
                             )
                         }
 

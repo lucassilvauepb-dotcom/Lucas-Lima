@@ -7,7 +7,9 @@ import com.cinelume.iptv.data.local.SourceEntity
 import com.cinelume.iptv.data.local.WatchHistoryEntity
 import com.cinelume.iptv.data.local.WatchProgressEntity
 import com.cinelume.iptv.data.local.decodeSeasons
+import com.cinelume.iptv.data.local.decodeVariants
 import com.cinelume.iptv.data.local.encodeSeasons
+import com.cinelume.iptv.data.local.encodeVariants
 import com.cinelume.iptv.data.local.toCachedEntity
 import com.cinelume.iptv.data.local.toDomain
 import com.cinelume.iptv.data.local.toEntity
@@ -19,9 +21,12 @@ import com.cinelume.iptv.domain.model.Episode
 import com.cinelume.iptv.domain.model.IptvSource
 import com.cinelume.iptv.domain.model.MediaItem
 import com.cinelume.iptv.domain.model.MediaType
+import com.cinelume.iptv.domain.model.MediaVariant
+import com.cinelume.iptv.domain.model.PlaybackVerifiedTelemetry
 import com.cinelume.iptv.domain.model.Season
 import com.cinelume.iptv.domain.model.SourceType
 import com.cinelume.iptv.domain.model.UserProfile
+import com.cinelume.iptv.domain.model.VideoQuality
 import com.cinelume.iptv.domain.model.WatchHistoryEntry
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -93,6 +98,13 @@ interface CatalogRepository {
     suspend fun updateSourceAutoSync(sourceId: String, enabled: Boolean, intervalHours: Int)
     suspend fun syncSource(sourceId: String): Result<Int>
     suspend fun loadSeriesEpisodes(sourceId: String, mediaId: String): Result<List<Season>>
+    suspend fun updateVerifiedPlaybackTelemetry(
+        sourceId: String,
+        mediaId: String,
+        variantId: String?,
+        episodeId: String?,
+        telemetry: PlaybackVerifiedTelemetry
+    ) = Unit
 }
 
 class RoomCatalogRepository(
@@ -439,9 +451,10 @@ class RoomCatalogRepository(
             return@withContext Result.failure(IllegalStateException(offlineMsg))
         }
 
-        // Preserve any previously fetched Xtream series episodes when refreshing catalog
+        // Preserve previously fetched Xtream series episodes and any ExoPlayer-verified telemetry when refreshing catalog
+        val existingCachedEntities = dao.getAllCachedMediaForSource(sourceId)
         val previouslyLoadedSeasons = if (source.type == SourceType.XTREAM) {
-            dao.getCachedXtreamSeries(sourceId)
+            existingCachedEntities
                 .mapNotNull { entity ->
                     val sId = entity.xtreamSeriesId ?: return@mapNotNull null
                     val seasons = decodeSeasons(entity.seasonsJson)
@@ -450,6 +463,28 @@ class RoomCatalogRepository(
                 .toMap()
         } else {
             emptyMap()
+        }
+        val verifiedVariantsByUrl = hashMapOf<String, MediaVariant>()
+        val verifiedVariantsById = hashMapOf<String, MediaVariant>()
+        val verifiedEpisodesByUrl = hashMapOf<String, Episode>()
+        val verifiedEpisodesById = hashMapOf<String, Episode>()
+        val verifiedMovieDurationsById = hashMapOf<String, Int>()
+        existingCachedEntities.forEach { entity ->
+            if (entity.durationMinutes > 0 && entity.mediaType == MediaType.MOVIE.name) {
+                verifiedMovieDurationsById[entity.id] = entity.durationMinutes
+            }
+            decodeVariants(entity.variantsJson).forEach { variant ->
+                if (variant.isQualityVerified || variant.isHdrVerified || !variant.verifiedAudioLabel.isNullOrBlank()) {
+                    if (variant.streamUrl.isNotBlank()) verifiedVariantsByUrl[variant.streamUrl] = variant
+                    if (variant.id.isNotBlank()) verifiedVariantsById[variant.id] = variant
+                }
+            }
+            decodeSeasons(entity.seasonsJson).flatMap { it.episodes }.forEach { ep ->
+                if (ep.isQualityVerified || ep.isHdrVerified || !ep.verifiedAudioLabel.isNullOrBlank() || ep.durationMinutes > 0) {
+                    if (ep.streamUrl.isNotBlank()) verifiedEpisodesByUrl[ep.streamUrl] = ep
+                    if (ep.id.isNotBlank()) verifiedEpisodesById[ep.id] = ep
+                }
+            }
         }
 
         val fetchResult = remoteFetcher.fetchSource(source)
@@ -466,7 +501,7 @@ class RoomCatalogRepository(
                     Result.failure(IllegalStateException("Resposta vazia • Cache preservado."))
                 } else {
                     val mergedItems = payload.items.map { item ->
-                        if (item.mediaType == MediaType.SERIES && item.seasons.isEmpty() && item.xtreamSeriesId != null) {
+                        val withSeasons = if (item.mediaType == MediaType.SERIES && item.seasons.isEmpty() && item.xtreamSeriesId != null) {
                             val cachedSeasons = previouslyLoadedSeasons[item.xtreamSeriesId]
                             if (!cachedSeasons.isNullOrEmpty()) {
                                 item.copy(
@@ -475,6 +510,63 @@ class RoomCatalogRepository(
                                 )
                             } else item
                         } else item
+
+                        val mergedVariants = withSeasons.variants.map { variant ->
+                            val cachedVar = verifiedVariantsByUrl[variant.streamUrl]
+                                ?: verifiedVariantsById[variant.id]
+                            if (cachedVar != null && !variant.isQualityVerified) {
+                                variant.copy(
+                                    verifiedQuality = cachedVar.verifiedQuality,
+                                    verifiedWidth = cachedVar.verifiedWidth,
+                                    verifiedHeight = cachedVar.verifiedHeight,
+                                    hdrFormat = cachedVar.hdrFormat ?: variant.hdrFormat,
+                                    isHdrVerified = cachedVar.isHdrVerified,
+                                    verifiedAudioLabel = cachedVar.verifiedAudioLabel ?: variant.verifiedAudioLabel,
+                                    verifiedFormatTag = cachedVar.verifiedFormatTag ?: variant.verifiedFormatTag,
+                                    verifiedAtMs = cachedVar.verifiedAtMs
+                                )
+                            } else variant
+                        }
+
+                        val mergedSeasons = withSeasons.seasons.map { season ->
+                            season.copy(
+                                episodes = season.episodes.map { ep ->
+                                    val cachedEp = verifiedEpisodesByUrl[ep.streamUrl]
+                                        ?: verifiedEpisodesById[ep.id]
+                                    if (cachedEp != null) {
+                                        ep.copy(
+                                            durationMinutes = if (ep.durationMinutes > 0) ep.durationMinutes else cachedEp.durationMinutes,
+                                            totalDurationMs = if (ep.totalDurationMs > 0L) ep.totalDurationMs else cachedEp.totalDurationMs,
+                                            verifiedQuality = if (ep.isQualityVerified) ep.verifiedQuality else cachedEp.verifiedQuality,
+                                            verifiedWidth = if (ep.isQualityVerified) ep.verifiedWidth else cachedEp.verifiedWidth,
+                                            verifiedHeight = if (ep.isQualityVerified) ep.verifiedHeight else cachedEp.verifiedHeight,
+                                            hdrFormat = cachedEp.hdrFormat ?: ep.hdrFormat,
+                                            isHdrVerified = ep.isHdrVerified || cachedEp.isHdrVerified,
+                                            verifiedAudioLabel = cachedEp.verifiedAudioLabel ?: ep.verifiedAudioLabel,
+                                            verifiedFormatTag = cachedEp.verifiedFormatTag ?: ep.verifiedFormatTag,
+                                            verifiedAtMs = maxOf(ep.verifiedAtMs, cachedEp.verifiedAtMs)
+                                        )
+                                    } else ep
+                                }
+                            )
+                        }
+
+                        val resolvedDuration = if (withSeasons.durationMinutes > 0) {
+                            withSeasons.durationMinutes
+                        } else {
+                            verifiedMovieDurationsById[withSeasons.id] ?: 0
+                        }
+
+                        withSeasons.copy(
+                            durationMinutes = resolvedDuration,
+                            totalDurationMs = if (withSeasons.totalDurationMs > 0L) {
+                                withSeasons.totalDurationMs
+                            } else if (resolvedDuration > 0) {
+                                resolvedDuration * 60_000L
+                            } else 0L,
+                            variants = mergedVariants,
+                            seasons = mergedSeasons
+                        )
                     }
                     val replaced = dao.replaceCatalogIfValid(
                         sourceId,
@@ -557,6 +649,103 @@ class RoomCatalogRepository(
             }
         }
         result
+    }
+
+    override suspend fun updateVerifiedPlaybackTelemetry(
+        sourceId: String,
+        mediaId: String,
+        variantId: String?,
+        episodeId: String?,
+        telemetry: PlaybackVerifiedTelemetry
+    ) = withContext(Dispatchers.IO) {
+        if (telemetry.verifiedQuality == VideoQuality.UNKNOWN &&
+            telemetry.hdrFormat.isNullOrBlank() &&
+            telemetry.verifiedAudioLabel.isNullOrBlank() &&
+            telemetry.durationMs <= 0L
+        ) {
+            return@withContext
+        }
+        val cached = dao.getCachedMediaById(sourceId, mediaId) ?: return@withContext
+        val confirmedMinutes = (telemetry.durationMs / 60_000L).toInt().takeIf { it > 0 }
+
+        if (episodeId != null) {
+            val seasons = decodeSeasons(cached.seasonsJson)
+            if (seasons.isEmpty()) return@withContext
+            var modified = false
+            val updatedSeasons = seasons.map { season ->
+                season.copy(
+                    episodes = season.episodes.map { ep ->
+                        if (ep.id == episodeId) {
+                            modified = true
+                            ep.copy(
+                                durationMinutes = if (ep.durationMinutes <= 0 && confirmedMinutes != null) {
+                                    confirmedMinutes
+                                } else ep.durationMinutes,
+                                totalDurationMs = if (ep.totalDurationMs <= 0L && telemetry.durationMs > 0L) {
+                                    telemetry.durationMs
+                                } else ep.totalDurationMs,
+                                verifiedQuality = if (telemetry.verifiedQuality != VideoQuality.UNKNOWN) {
+                                    telemetry.verifiedQuality
+                                } else ep.verifiedQuality,
+                                verifiedWidth = if (telemetry.widthPx > 0) telemetry.widthPx else ep.verifiedWidth,
+                                verifiedHeight = if (telemetry.heightPx > 0) telemetry.heightPx else ep.verifiedHeight,
+                                hdrFormat = telemetry.hdrFormat ?: ep.hdrFormat,
+                                isHdrVerified = telemetry.hdrFormat != null || ep.isHdrVerified,
+                                verifiedAudioLabel = telemetry.verifiedAudioLabel ?: ep.verifiedAudioLabel,
+                                verifiedFormatTag = telemetry.verifiedFormatTag ?: ep.verifiedFormatTag,
+                                verifiedAtMs = telemetry.verifiedAtMs
+                            )
+                        } else ep
+                    }
+                )
+            }
+            if (modified) {
+                dao.updateMediaSeasonsJson(sourceId, mediaId, encodeSeasons(updatedSeasons))
+            }
+        } else {
+            val variants = decodeVariants(cached.variantsJson)
+            val resolvedDuration = if (cached.durationMinutes <= 0 &&
+                confirmedMinutes != null &&
+                cached.mediaType == MediaType.MOVIE.name
+            ) {
+                confirmedMinutes
+            } else {
+                cached.durationMinutes
+            }
+            if (variants.isEmpty()) {
+                if (resolvedDuration != cached.durationMinutes) {
+                    dao.updateMediaVariantsAndDuration(sourceId, mediaId, cached.variantsJson, resolvedDuration)
+                }
+                return@withContext
+            }
+            var modified = resolvedDuration != cached.durationMinutes
+            val targetId = variantId?.takeIf { id -> variants.any { it.id == id } } ?: variants.firstOrNull()?.id
+            val updatedVariants = variants.map { v ->
+                if (v.id == targetId) {
+                    modified = true
+                    v.copy(
+                        verifiedQuality = if (telemetry.verifiedQuality != VideoQuality.UNKNOWN) {
+                            telemetry.verifiedQuality
+                        } else v.verifiedQuality,
+                        verifiedWidth = if (telemetry.widthPx > 0) telemetry.widthPx else v.verifiedWidth,
+                        verifiedHeight = if (telemetry.heightPx > 0) telemetry.heightPx else v.verifiedHeight,
+                        hdrFormat = telemetry.hdrFormat ?: v.hdrFormat,
+                        isHdrVerified = telemetry.hdrFormat != null || v.isHdrVerified,
+                        verifiedAudioLabel = telemetry.verifiedAudioLabel ?: v.verifiedAudioLabel,
+                        verifiedFormatTag = telemetry.verifiedFormatTag ?: v.verifiedFormatTag,
+                        verifiedAtMs = telemetry.verifiedAtMs
+                    )
+                } else v
+            }
+            if (modified) {
+                dao.updateMediaVariantsAndDuration(
+                    sourceId = sourceId,
+                    mediaId = mediaId,
+                    variantsJson = encodeVariants(updatedVariants),
+                    durationMinutes = resolvedDuration
+                )
+            }
+        }
     }
 }
 
@@ -785,6 +974,84 @@ class InMemoryCatalogRepository(
             ?.seasons
             .orEmpty()
         return Result.success(seasons)
+    }
+
+    override suspend fun updateVerifiedPlaybackTelemetry(
+        sourceId: String,
+        mediaId: String,
+        variantId: String?,
+        episodeId: String?,
+        telemetry: PlaybackVerifiedTelemetry
+    ) {
+        val confirmedMinutes = (telemetry.durationMs / 60_000L).toInt().takeIf { it > 0 }
+        catalogBySource.update { map ->
+            val currentList = map[sourceId] ?: return@update map
+            val updatedList = currentList.map { item ->
+                if (item.id != mediaId) return@map item
+                if (episodeId != null) {
+                    item.copy(
+                        seasons = item.seasons.map { season ->
+                            season.copy(
+                                episodes = season.episodes.map { ep ->
+                                    if (ep.id == episodeId) {
+                                        ep.copy(
+                                            durationMinutes = if (ep.durationMinutes <= 0 && confirmedMinutes != null) {
+                                                confirmedMinutes
+                                            } else ep.durationMinutes,
+                                            totalDurationMs = if (ep.totalDurationMs <= 0L && telemetry.durationMs > 0L) {
+                                                telemetry.durationMs
+                                            } else ep.totalDurationMs,
+                                            verifiedQuality = if (telemetry.verifiedQuality != VideoQuality.UNKNOWN) {
+                                                telemetry.verifiedQuality
+                                            } else ep.verifiedQuality,
+                                            verifiedWidth = if (telemetry.widthPx > 0) telemetry.widthPx else ep.verifiedWidth,
+                                            verifiedHeight = if (telemetry.heightPx > 0) telemetry.heightPx else ep.verifiedHeight,
+                                            hdrFormat = telemetry.hdrFormat ?: ep.hdrFormat,
+                                            isHdrVerified = telemetry.hdrFormat != null || ep.isHdrVerified,
+                                            verifiedAudioLabel = telemetry.verifiedAudioLabel ?: ep.verifiedAudioLabel,
+                                            verifiedFormatTag = telemetry.verifiedFormatTag ?: ep.verifiedFormatTag,
+                                            verifiedAtMs = telemetry.verifiedAtMs
+                                        )
+                                    } else ep
+                                }
+                            )
+                        }
+                    )
+                } else {
+                    val targetId = variantId?.takeIf { id -> item.variants.any { it.id == id } }
+                        ?: item.variants.firstOrNull()?.id
+                    val resolvedDuration = if (item.durationMinutes <= 0 &&
+                        confirmedMinutes != null &&
+                        item.mediaType == MediaType.MOVIE
+                    ) {
+                        confirmedMinutes
+                    } else item.durationMinutes
+                    item.copy(
+                        durationMinutes = resolvedDuration,
+                        totalDurationMs = if (item.totalDurationMs <= 0L && telemetry.durationMs > 0L && item.mediaType == MediaType.MOVIE) {
+                            telemetry.durationMs
+                        } else item.totalDurationMs,
+                        variants = item.variants.map { v ->
+                            if (v.id == targetId) {
+                                v.copy(
+                                    verifiedQuality = if (telemetry.verifiedQuality != VideoQuality.UNKNOWN) {
+                                        telemetry.verifiedQuality
+                                    } else v.verifiedQuality,
+                                    verifiedWidth = if (telemetry.widthPx > 0) telemetry.widthPx else v.verifiedWidth,
+                                    verifiedHeight = if (telemetry.heightPx > 0) telemetry.heightPx else v.verifiedHeight,
+                                    hdrFormat = telemetry.hdrFormat ?: v.hdrFormat,
+                                    isHdrVerified = telemetry.hdrFormat != null || v.isHdrVerified,
+                                    verifiedAudioLabel = telemetry.verifiedAudioLabel ?: v.verifiedAudioLabel,
+                                    verifiedFormatTag = telemetry.verifiedFormatTag ?: v.verifiedFormatTag,
+                                    verifiedAtMs = telemetry.verifiedAtMs
+                                )
+                            } else v
+                        }
+                    )
+                }
+            }
+            map + (sourceId to updatedList)
+        }
     }
 
     // Helper for stage 1 compatibility checks

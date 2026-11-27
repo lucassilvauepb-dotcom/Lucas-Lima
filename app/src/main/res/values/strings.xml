@@ -152,6 +152,11 @@
     <string name="details_language_dubbed">Dublado</string>
     <string name="details_language_subtitled">Legendado</string>
     <string name="details_selected_version">Selecionado: %1$s</string>
+    <string name="details_version_fallback">Fonte %1$d</string>
+    <string name="quality_verified_tag">Verificado</string>
+    <string name="quality_declared_tag">Declarado</string>
+    <string name="history_type_movie">Filme</string>
+    <string name="history_type_live">Canal ao vivo</string>
     <string name="details_episodes_loading">Carregando temporadas e episódios…</string>
     <string name="details_episodes_empty">Nenhum episódio disponível no servidor.</string>
     <string name="home_empty_source_title">Nenhum título disponível nesta fonte</string>

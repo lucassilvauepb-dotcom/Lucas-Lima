@@ -40,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cinelume.iptv.R
+import com.cinelume.iptv.domain.model.MediaType
 import com.cinelume.iptv.domain.model.WatchHistoryEntry
 import com.cinelume.iptv.ui.theme.CinemaCardSurface
 import com.cinelume.iptv.ui.theme.CinemaOutline
@@ -176,13 +177,22 @@ fun HistoryScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = entry.subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LumeAmber,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                val subtitleText = entry.subtitle.ifBlank {
+                                    when (entry.mediaType) {
+                                        MediaType.MOVIE -> stringResource(R.string.history_type_movie)
+                                        MediaType.LIVE_CHANNEL -> stringResource(R.string.history_type_live)
+                                        MediaType.SERIES -> ""
+                                    }
+                                }
+                                if (subtitleText.isNotBlank()) {
+                                    Text(
+                                        text = subtitleText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = LumeAmber,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                             Text(
                                 text = dateFormat.format(Date(entry.watchedAtMs)),

@@ -80,7 +80,13 @@ import androidx.media3.ui.PlayerView
 import com.cinelume.iptv.R
 import com.cinelume.iptv.domain.model.MediaType
 import com.cinelume.iptv.domain.model.PlaybackRequest
+import com.cinelume.iptv.domain.model.PlaybackVerifiedTelemetry
+import com.cinelume.iptv.domain.model.QualityBadgeInfo
+import com.cinelume.iptv.domain.model.VideoQuality
+import com.cinelume.iptv.domain.model.formatResolutionShortTag
+import com.cinelume.iptv.ui.components.HdrBadge
 import com.cinelume.iptv.ui.components.LiveBadge
+import com.cinelume.iptv.ui.components.MediaQualityBadge
 import com.cinelume.iptv.ui.components.QualityBadge
 import com.cinelume.iptv.ui.theme.CinemaCardSurface
 import com.cinelume.iptv.ui.theme.CinemaOutline
@@ -104,7 +110,8 @@ fun CineLumePlayerScreen(
     onProgressUpdate: (mediaId: String, episodeId: String?, positionMs: Long, durationMs: Long) -> Unit,
     onNextEpisode: () -> Unit,
     onSwitchChannel: (Int) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onTelemetryVerified: (mediaId: String, variantId: String?, episodeId: String?, PlaybackVerifiedTelemetry) -> Unit = { _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -123,6 +130,12 @@ fun CineLumePlayerScreen(
         controller.load(request)
         controlsVisible = true
         interactionTick++
+    }
+
+    // Persist ExoPlayer-confirmed resolution, HDR, audio, and duration for this variant/episode
+    LaunchedEffect(snapshot.verifiedTelemetry, request.mediaItemId, request.variantId, request.episodeId) {
+        val telemetry = snapshot.verifiedTelemetry ?: return@LaunchedEffect
+        onTelemetryVerified(request.mediaItemId, request.variantId, request.episodeId, telemetry)
     }
 
     // Periodically synchronize playback progress and persist to repository
@@ -461,13 +474,15 @@ fun CineLumePlayerScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag("player_title")
                             )
-                            Text(
-                                text = request.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            if (request.subtitle.isNotBlank()) {
+                                Text(
+                                    text = request.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                     Row(
@@ -476,6 +491,54 @@ fun CineLumePlayerScreen(
                     ) {
                         if (request.mediaType == MediaType.LIVE_CHANNEL) {
                             LiveBadge()
+                        }
+                        val verified = snapshot.verifiedTelemetry
+                        val verifiedBadgeInfo = if (verified != null && verified.verifiedQuality != VideoQuality.UNKNOWN) {
+                            val resTag = formatResolutionShortTag(verified.widthPx, verified.heightPx)
+                            val base = if (resTag == "1440p") "QHD" else verified.verifiedQuality.shortLabel
+                            val label = if (resTag != null) "$base • $resTag" else base
+                            QualityBadgeInfo(
+                                label = label,
+                                compactLabel = base,
+                                isVerified = true,
+                                isDeclared = false,
+                                quality = verified.verifiedQuality,
+                                resolutionLabel = resTag,
+                                hdrFormat = verified.hdrFormat,
+                                isHdrVerified = verified.hdrFormat != null
+                            )
+                        } else if (!request.declaredQualityLabel.isNullOrBlank()) {
+                            QualityBadgeInfo(
+                                label = request.declaredQualityLabel,
+                                compactLabel = request.declaredQualityLabel,
+                                isVerified = false,
+                                isDeclared = true,
+                                quality = VideoQuality.UNKNOWN
+                            )
+                        } else {
+                            null
+                        }
+                        if (verifiedBadgeInfo != null) {
+                            MediaQualityBadge(
+                                info = verifiedBadgeInfo,
+                                showOriginHint = true,
+                                badgeTag = "player_quality_badge"
+                            )
+                        }
+                        val effectiveHdr = verified?.hdrFormat ?: request.declaredHdrFormat
+                        if (!effectiveHdr.isNullOrBlank()) {
+                            HdrBadge(
+                                hdrFormat = effectiveHdr,
+                                isVerified = verified?.hdrFormat != null
+                            )
+                        }
+                        val effectiveAudio = verified?.verifiedAudioLabel ?: request.declaredAudioLabel
+                        if (!effectiveAudio.isNullOrBlank()) {
+                            QualityBadge(label = effectiveAudio)
+                        }
+                        val effectiveFormat = verified?.verifiedFormatTag ?: request.formatTag
+                        if (!effectiveFormat.isNullOrBlank()) {
+                            QualityBadge(label = effectiveFormat)
                         }
                         QualityBadge(
                             label = stringResource(snapshot.aspectRatioMode.labelRes),

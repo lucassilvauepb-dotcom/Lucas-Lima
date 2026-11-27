@@ -419,7 +419,9 @@ class RemoteCatalogFetcher(
                 val name = obj.optCleanString("name").ifBlank { continue }
                 val categoryId = obj.optCleanString("category_id")
                 val categoryName = vodCategories[categoryId] ?: "Filmes"
-                val ext = sanitizeContainerExtension(obj.optCleanString("container_extension"), defaultExt = "mp4")
+                val rawExt = obj.optCleanString("container_extension")
+                val declaredExt = sanitizeContainerExtension(rawExt, defaultExt = "")
+                val ext = declaredExt.ifEmpty { "mp4" }
                 val icon = obj.optCleanString("stream_icon").takeIf { CredentialRedactor.isValidHttpUrl(it) }
                 val directEndpoint = obj.optCleanString("direct_source")
                     .takeIf { it.isNotEmpty() }
@@ -427,6 +429,8 @@ class RemoteCatalogFetcher(
                     ?.takeIf { CredentialRedactor.isValidHttpUrl(it.url) }
                 val rating = obj.optCleanString("rating").takeIf { it.isNotEmpty() && it != "0" }
                 val addedMs = parseAddedTimestampMs(obj.optCleanString("added"))
+                val durationMin = parseOptionalDurationMinutes(obj)
+                val maturity = extractOptionalMaturity(obj)
                 val streamUrl = directEndpoint?.url ?: buildXtreamStreamUrl(
                     baseUrl = streamBase,
                     streamKind = "movie",
@@ -443,7 +447,14 @@ class RemoteCatalogFetcher(
                     explicitType = MediaType.MOVIE,
                     rating = rating,
                     addedTimestampMs = addedMs,
-                    httpHeaders = directEndpoint?.headers.orEmpty()
+                    httpHeaders = directEndpoint?.headers.orEmpty(),
+                    durationMinutes = durationMin,
+                    maturityRating = maturity,
+                    explicitFormatTag = if (directEndpoint == null) {
+                        formatTagFromExtension(declaredExt)
+                    } else {
+                        null
+                    }
                 )
             }
         }
@@ -471,6 +482,8 @@ class RemoteCatalogFetcher(
                     ?: CatalogGrouper.extractYear(seriesName)
                 val rating = obj.optCleanString("rating").takeIf { it.isNotEmpty() && it != "0" }
                 val addedMs = parseAddedTimestampMs(obj.optCleanString("last_modified"))
+                val durationMin = obj.optInt("episode_run_time", 0).takeIf { it > 0 }
+                val maturity = extractOptionalMaturity(obj)
 
                 RawSeriesHeader(
                     seriesId = seriesId,
@@ -482,7 +495,9 @@ class RemoteCatalogFetcher(
                     year = year,
                     rating = rating,
                     genres = genres,
-                    addedTimestampMs = addedMs
+                    addedTimestampMs = addedMs,
+                    durationMinutes = durationMin,
+                    maturityRating = maturity
                 )
             }
 
@@ -644,8 +659,10 @@ class RemoteCatalogFetcher(
                 val epPlot = infoObj?.optCleanString("plot")?.takeIf { it.isNotEmpty() }
                     ?: fallbackSynopsis?.takeIf { it.isNotBlank() }
                     ?: "Temporada $seasonNum, Episódio $epNum de $seriesTitle."
-                val durationMin = (infoObj?.optInt("duration_secs", 0)?.div(60) ?: 0).takeIf { it > 0 } ?: 45
-                val ext = sanitizeContainerExtension(epObj.optCleanString("container_extension"), defaultExt = "mp4")
+                val durationMin = infoObj?.let { parseOptionalDurationMinutes(it) } ?: 0
+                val rawExt = epObj.optCleanString("container_extension")
+                val declaredExt = sanitizeContainerExtension(rawExt, defaultExt = "")
+                val ext = declaredExt.ifEmpty { "mp4" }
                 val directEndpoint = epObj.optCleanString("direct_source")
                     .takeIf { it.isNotEmpty() }
                     ?.let { CredentialRedactor.parseStreamEndpoint(it) }
@@ -658,6 +675,24 @@ class RemoteCatalogFetcher(
                     streamId = epId,
                     extension = ext
                 )
+                val videoInfo = infoObj?.optJSONObject("video")
+                val infoWidth = videoInfo?.optInt("width", 0) ?: 0
+                val infoHeight = videoInfo?.optInt("height", 0) ?: 0
+                val declaredFromVideoInfo = com.cinelume.iptv.domain.model.classifyVideoResolution(infoWidth, infoHeight)
+                val declaredFromTitle = CatalogGrouper.detectQuality(epTitle)
+                val epDeclaredQuality = if (declaredFromVideoInfo != com.cinelume.iptv.domain.model.VideoQuality.UNKNOWN) {
+                    declaredFromVideoInfo
+                } else {
+                    declaredFromTitle
+                }
+                val epHdr = CatalogGrouper.detectHdrFormat(
+                    rawTitle = "$epTitle ${videoInfo?.optCleanString("color_transfer").orEmpty()}"
+                )
+                val epFormatTag = if (directEndpoint == null) {
+                    formatTagFromExtension(declaredExt).orEmpty()
+                } else {
+                    CatalogGrouper.detectFormatTag(directEndpoint.url)
+                }
                 episodes += Episode(
                     id = "xt_${seriesId}_s${seasonNum}e${epNum}_$epId",
                     seasonNumber = seasonNum,
@@ -666,7 +701,10 @@ class RemoteCatalogFetcher(
                     synopsis = epPlot,
                     durationMinutes = durationMin,
                     streamUrl = streamUrl,
-                    httpHeaders = directEndpoint?.headers.orEmpty()
+                    httpHeaders = directEndpoint?.headers.orEmpty(),
+                    declaredQuality = epDeclaredQuality,
+                    hdrFormat = epHdr,
+                    declaredFormatTag = epFormatTag
                 )
             }
             if (episodes.isNotEmpty()) {
@@ -678,6 +716,42 @@ class RemoteCatalogFetcher(
             }
         }
         return seasons.sortedBy { it.number }
+    }
+
+    private fun parseOptionalDurationMinutes(obj: JSONObject): Int? {
+        val secs = obj.optInt("duration_secs", 0)
+        if (secs >= 60) return secs / 60
+        val rawDuration = obj.optCleanString("duration")
+        if (rawDuration.isNotBlank()) {
+            val parts = rawDuration.split(':').mapNotNull { it.trim().toIntOrNull() }
+            if (parts.size == 3) {
+                val mins = (parts[0] * 60) + parts[1]
+                if (mins > 0) return mins
+            } else if (parts.size == 2 && parts[0] > 0) {
+                return parts[0]
+            } else {
+                rawDuration.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
+            }
+        }
+        val runTime = obj.optInt("episode_run_time", 0)
+        return runTime.takeIf { it > 0 }
+    }
+
+    private fun extractOptionalMaturity(obj: JSONObject): String? {
+        val candidate = obj.optCleanString("mpaa_rating")
+            .ifBlank { obj.optCleanString("age") }
+            .ifBlank { obj.optCleanString("rating_age") }
+        return candidate.takeIf { it.isNotBlank() && it != "0" }
+    }
+
+    private fun formatTagFromExtension(ext: String): String? = when (ext.lowercase(Locale.ROOT)) {
+        "m3u8" -> "HLS"
+        "mpd" -> "DASH"
+        "ts" -> "MPEG-TS"
+        "mkv" -> "MKV"
+        "mp4" -> "MP4"
+        "avi" -> "AVI"
+        else -> null
     }
 
     companion object {

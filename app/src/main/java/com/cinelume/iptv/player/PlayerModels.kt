@@ -5,12 +5,14 @@ import android.os.Build
 import androidx.annotation.OptIn
 import androidx.annotation.StringRes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem as Media3Item
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -18,11 +20,13 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import com.cinelume.iptv.R
 import com.cinelume.iptv.data.remote.CredentialRedactor
 import com.cinelume.iptv.domain.model.PlaybackRequest
+import com.cinelume.iptv.domain.model.PlaybackVerifiedTelemetry
+import com.cinelume.iptv.domain.model.VideoQuality
+import com.cinelume.iptv.domain.model.classifyVideoResolution
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import java.util.Locale
 
 @OptIn(UnstableApi::class)
@@ -64,7 +68,8 @@ data class PlayerSnapshot(
     val aspectRatioMode: AspectRatioMode = AspectRatioMode.FIT,
     val audioTracks: List<TrackChoice> = emptyList(),
     val subtitleTracks: List<TrackChoice> = emptyList(),
-    val subtitlesDisabled: Boolean = true
+    val subtitlesDisabled: Boolean = true,
+    val verifiedTelemetry: PlaybackVerifiedTelemetry? = null
 )
 
 interface CineLumePlayerController {
@@ -135,6 +140,8 @@ class Media3PlayerController(
 
     private var lastRequest: PlaybackRequest? = null
     private var attemptPlanner: PlaybackAttemptPlanner? = null
+    private var latestVideoWidth: Int = 0
+    private var latestVideoHeight: Int = 0
 
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -157,14 +164,26 @@ class Media3PlayerController(
                     durationMs = player.duration.takeIf { it != C.TIME_UNSET } ?: state.durationMs
                 )
             }
+            if (playbackState == Player.STATE_READY) {
+                refreshVerifiedTelemetry(player.currentTracks)
+            }
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _snapshot.update { it.copy(isPlaying = isPlaying) }
         }
 
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            if (videoSize.width > 0 && videoSize.height > 0) {
+                latestVideoWidth = videoSize.width
+                latestVideoHeight = videoSize.height
+                refreshVerifiedTelemetry(player.currentTracks)
+            }
+        }
+
         override fun onTracksChanged(tracks: Tracks) {
             extractTracks(tracks)
+            refreshVerifiedTelemetry(tracks)
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -233,11 +252,14 @@ class Media3PlayerController(
             headerMap = headerLookup
         )
         attemptPlanner = planner
+        latestVideoWidth = 0
+        latestVideoHeight = 0
         _snapshot.update {
             it.copy(
                 status = PlaybackStatus.Loading,
                 positionMs = request.startPositionMs,
-                isPlaying = false
+                isPlaying = false,
+                verifiedTelemetry = null
             )
         }
         val startPos = request.startPositionMs.coerceAtLeast(0L)
@@ -269,10 +291,13 @@ class Media3PlayerController(
         val endpoint = CredentialRedactor.parseStreamEndpoint(url)
         currentStreamHeaders = CredentialRedactor.mergeHeaders(endpoint.headers, headers)
         useBrowserFallbackUa = useBrowserUa
+        latestVideoWidth = 0
+        latestVideoHeight = 0
         _snapshot.update {
             it.copy(
                 status = PlaybackStatus.Loading,
-                isPlaying = false
+                isPlaying = false,
+                verifiedTelemetry = null
             )
         }
         val cleanPath = endpoint.url.substringBefore('?').lowercase(Locale.ROOT)
@@ -400,6 +425,122 @@ class Media3PlayerController(
                 subtitleTracks = subtitles,
                 subtitlesDisabled = subtitles.none { it.isSelected }
             )
+        }
+    }
+
+    private fun refreshVerifiedTelemetry(tracks: Tracks) {
+        var selectedVideoFormat: Format? = null
+        var selectedAudioFormat: Format? = null
+        tracks.groups.forEach { group ->
+            for (i in 0 until group.length) {
+                if (group.isTrackSelected(i)) {
+                    val format = group.getTrackFormat(i)
+                    when (group.type) {
+                        C.TRACK_TYPE_VIDEO -> if (selectedVideoFormat == null) selectedVideoFormat = format
+                        C.TRACK_TYPE_AUDIO -> if (selectedAudioFormat == null) selectedAudioFormat = format
+                    }
+                }
+            }
+        }
+        val widthPx = if (latestVideoWidth > 0) latestVideoWidth else (selectedVideoFormat?.width ?: 0).coerceAtLeast(0)
+        val heightPx = if (latestVideoHeight > 0) latestVideoHeight else (selectedVideoFormat?.height ?: 0).coerceAtLeast(0)
+        val verifiedQuality = classifyVideoResolution(widthPx, heightPx)
+        val hdrFormat = detectHdrFromFormat(selectedVideoFormat)
+        val audioLabel = formatAudioTelemetryLabel(selectedAudioFormat)
+        val formatTag = inferContainerTag(lastRequest?.streamUrl.orEmpty())
+        val durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+
+        if (verifiedQuality == VideoQuality.UNKNOWN && hdrFormat == null && audioLabel == null && durationMs <= 0L) {
+            return
+        }
+
+        _snapshot.update { state ->
+            val prev = state.verifiedTelemetry
+            val unchanged = prev != null &&
+                prev.verifiedQuality == verifiedQuality &&
+                prev.widthPx == widthPx &&
+                prev.heightPx == heightPx &&
+                prev.hdrFormat == hdrFormat &&
+                prev.verifiedAudioLabel == audioLabel &&
+                prev.verifiedFormatTag == formatTag &&
+                prev.durationMs == durationMs
+            if (unchanged) {
+                state
+            } else {
+                state.copy(
+                    verifiedTelemetry = PlaybackVerifiedTelemetry(
+                        verifiedQuality = verifiedQuality,
+                        widthPx = widthPx,
+                        heightPx = heightPx,
+                        hdrFormat = hdrFormat,
+                        verifiedAudioLabel = audioLabel,
+                        verifiedFormatTag = formatTag,
+                        durationMs = durationMs,
+                        verifiedAtMs = prev?.verifiedAtMs ?: System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+    }
+
+    private fun detectHdrFromFormat(format: Format?): String? {
+        format ?: return null
+        val mime = format.sampleMimeType.orEmpty().lowercase(Locale.ROOT)
+        val codecs = format.codecs.orEmpty().lowercase(Locale.ROOT)
+        if (mime == MimeTypes.VIDEO_DOLBY_VISION || codecs.startsWith("dvhe") || codecs.startsWith("dvh1")) {
+            return "Dolby Vision"
+        }
+        return when (format.colorInfo?.colorTransfer) {
+            C.COLOR_TRANSFER_ST2084 -> "HDR10"
+            C.COLOR_TRANSFER_HLG -> "HLG"
+            else -> null
+        }
+    }
+
+    private fun formatAudioTelemetryLabel(format: Format?): String? {
+        format ?: return null
+        val lang = format.language?.trim()?.lowercase(Locale.ROOT)
+            ?.takeIf { it.isNotBlank() && it != "und" }
+            ?.let {
+                when (it) {
+                    "por", "pt", "pt-br" -> "PT"
+                    "eng", "en" -> "EN"
+                    "spa", "es" -> "ES"
+                    else -> it.uppercase(Locale.ROOT)
+                }
+            }
+        val channels = when {
+            format.channelCount >= 8 -> "7.1"
+            format.channelCount >= 6 -> "5.1"
+            format.channelCount == 2 -> "2.0"
+            format.channelCount == 1 -> "Mono"
+            else -> null
+        }
+        val codec = when (format.sampleMimeType?.lowercase(Locale.ROOT)) {
+            MimeTypes.AUDIO_E_AC3_JOC -> "Atmos"
+            MimeTypes.AUDIO_E_AC3 -> "E-AC3"
+            MimeTypes.AUDIO_AC3 -> "AC3"
+            MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD -> "DTS"
+            MimeTypes.AUDIO_AAC -> "AAC"
+            MimeTypes.AUDIO_OPUS -> "Opus"
+            else -> null
+        }
+        return listOfNotNull(lang, channels, codec)
+            .takeIf { it.isNotEmpty() }
+            ?.joinToString(" • ")
+    }
+
+    private fun inferContainerTag(rawUrl: String): String? {
+        val clean = CredentialRedactor.parseStreamEndpoint(rawUrl).url
+            .substringBefore('?')
+            .lowercase(Locale.ROOT)
+        return when {
+            clean.endsWith(".m3u8") -> "HLS"
+            clean.endsWith(".mpd") -> "DASH"
+            clean.endsWith(".mkv") -> "MKV"
+            clean.endsWith(".mp4") -> "MP4"
+            clean.endsWith(".ts") -> "MPEG-TS"
+            else -> null
         }
     }
 }

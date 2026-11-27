@@ -43,8 +43,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cinelume.iptv.R
 import com.cinelume.iptv.domain.model.MediaItem
+import com.cinelume.iptv.domain.model.MediaType
 import com.cinelume.iptv.ui.components.CineLumeArtworkSurface
-import com.cinelume.iptv.ui.components.QualityBadge
+import com.cinelume.iptv.ui.components.HdrBadge
+import com.cinelume.iptv.ui.components.LiveBadge
+import com.cinelume.iptv.ui.components.MediaQualityBadge
 import com.cinelume.iptv.ui.theme.CinemaCardSurface
 import com.cinelume.iptv.ui.theme.CinemaOutline
 import com.cinelume.iptv.ui.theme.CinemaSurface
@@ -197,7 +200,23 @@ fun TvSearchScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            QualityBadge(label = item.highestQualityLabel, highlighted = true)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (item.mediaType == MediaType.LIVE_CHANNEL) {
+                                    LiveBadge()
+                                }
+                                item.highestQualityInfo?.let { info ->
+                                    MediaQualityBadge(info = info, compact = true)
+                                }
+                                item.highestHdrFormat?.let { hdr ->
+                                    HdrBadge(
+                                        hdrFormat = hdr,
+                                        isVerified = item.highestQualityInfo?.isHdrVerified == true
+                                    )
+                                }
+                            }
                         }
                     }
                 }
