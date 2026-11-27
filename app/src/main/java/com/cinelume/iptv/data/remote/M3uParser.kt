@@ -16,7 +16,8 @@ data class M3uParseResult(
  */
 object M3uParser {
 
-    private val attributeRegex = Regex("""([a-zA-Z0-9_-]+)="([^"]*)"""")
+    private const val MAX_M3U_ENTRIES = 50_000
+    private val attributeRegex = Regex("""([a-zA-Z0-9_-]+)=(?:"([^"]*)"|'([^']*)'|([^\s,]+))""")
 
     fun parse(sourceId: String, content: String): M3uParseResult {
         if (content.isBlank()) {
@@ -38,6 +39,7 @@ object M3uParser {
         reader.useLines { lines ->
             var isFirstLine = true
             for (rawLine in lines) {
+                if (rawEntries.size >= MAX_M3U_ENTRIES) break
                 var line = rawLine.trim()
                 if (isFirstLine) {
                     line = line.removePrefix("\uFEFF").trim()
@@ -52,9 +54,12 @@ object M3uParser {
                             ?: headerAttrs["x-tvg-url"]
                             ?: headerAttrs["tvg-url"]
                         if (!candidateEpg.isNullOrBlank()) {
-                            val epgEndpoint = CredentialRedactor.parseStreamEndpoint(candidateEpg)
-                            if (CredentialRedactor.isValidHttpUrl(epgEndpoint.url)) {
-                                discoveredEpgUrl = epgEndpoint.url
+                            val firstValidEpg = candidateEpg.split(',')
+                                .asSequence()
+                                .map { CredentialRedactor.parseStreamEndpoint(it.trim()).url }
+                                .firstOrNull { CredentialRedactor.isValidHttpUrl(it) }
+                            if (firstValidEpg != null) {
+                                discoveredEpgUrl = firstValidEpg
                             }
                         }
                     }
@@ -67,7 +72,7 @@ object M3uParser {
                         // Preserve inline VLC/Kodi attributes if present on #EXTINF
                         applyVlcAttributesFromExtInf(pendingAttrs, pendingHeaders)
                         pendingDurationMinutes = extractExtInfDurationMinutes(line)
-                        val commaIndex = line.indexOf(',')
+                        val commaIndex = findExtInfTitleComma(line)
                         val titleAfterComma = if (commaIndex >= 0 && commaIndex + 1 < line.length) {
                             line.substring(commaIndex + 1).trim()
                         } else ""
@@ -205,11 +210,26 @@ object M3uParser {
         return null
     }
 
+    private fun findExtInfTitleComma(line: String): Int {
+        var inDoubleQuotes = false
+        var inSingleQuotes = false
+        for (i in line.indices) {
+            when (val ch = line[i]) {
+                '"' -> if (!inSingleQuotes) inDoubleQuotes = !inDoubleQuotes
+                '\'' -> if (!inDoubleQuotes) inSingleQuotes = !inSingleQuotes
+                ',' -> if (!inDoubleQuotes && !inSingleQuotes) return i
+            }
+        }
+        return -1
+    }
+
     private fun extractAttributes(line: String): Map<String, String> {
         val result = mutableMapOf<String, String>()
         attributeRegex.findAll(line).forEach { match ->
             val key = match.groupValues[1].lowercase(Locale.ROOT)
-            val value = match.groupValues[2].trim()
+            val value = (match.groupValues[2].ifEmpty {
+                match.groupValues[3].ifEmpty { match.groupValues[4] }
+            }).trim()
             if (value.isNotEmpty()) {
                 result[key] = value
             }

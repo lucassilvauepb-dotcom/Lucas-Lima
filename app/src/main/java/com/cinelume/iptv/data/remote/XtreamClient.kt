@@ -239,14 +239,17 @@ class RemoteCatalogFetcher(
         if (source.hasCredentialDecryptionError) {
             throw IOException("Credencial salva indisponível no aparelho. Edite ou adicione a fonte novamente.")
         }
+        val extracted = CredentialRedactor.extractUserInfo(source.serverUrl)
+        val username = source.username.ifBlank { extracted?.first.orEmpty() }
+        val password = source.password.ifBlank { extracted?.second.orEmpty() }
         val base = CredentialRedactor.normalizeServerBaseUrl(source.serverUrl)
         if (!CredentialRedactor.isValidHttpUrl(base)) {
             throw IOException("Servidor Xtream inválido.")
         }
         val infoUrl = buildXtreamApiUrl(
             baseUrl = base,
-            username = source.username,
-            password = source.password,
+            username = username,
+            password = password,
             action = "get_series_info",
             extraParams = mapOf("series_id" to seriesId)
         )
@@ -255,18 +258,22 @@ class RemoteCatalogFetcher(
         parseXtreamSeriesInfoSeasons(
             infoText = infoResp.body,
             base = resolvedBase,
-            username = source.username,
-            password = source.password,
+            username = username,
+            password = password,
             seriesId = seriesId,
             seriesTitle = seriesTitle,
             fallbackSynopsis = fallbackSynopsis
         )
     }.recoverCatching { throwable ->
+        val extracted = CredentialRedactor.extractUserInfo(source.serverUrl)
         val safeMessage = CredentialRedactor.redact(
             raw = throwable.message,
             sensitiveValues = listOfNotNull(
                 source.username.takeIf { it.isNotBlank() },
-                source.password.takeIf { it.isNotBlank() }
+                source.password.takeIf { it.isNotBlank() },
+                extracted?.first?.takeIf { it.isNotBlank() },
+                extracted?.second?.takeIf { it.isNotBlank() },
+                source.serverUrl.takeIf { it.isNotBlank() }
             )
         ).ifBlank { "Falha ao carregar episódios da série." }
         throw IOException(safeMessage)
@@ -503,9 +510,10 @@ class RemoteCatalogFetcher(
                 )
             }
 
-            val prefetchLimit = minOf(parsedMetadata.size, PREFETCH_SERIES_INFO_COUNT)
+            val orderedForPrefetch = parsedMetadata.sortedByDescending { it.addedTimestampMs }
+            val prefetchLimit = minOf(orderedForPrefetch.size, PREFETCH_SERIES_INFO_COUNT)
             val semaphore = Semaphore(4)
-            val prefetched = parsedMetadata.take(prefetchLimit).map { header ->
+            val prefetched = orderedForPrefetch.take(prefetchLimit).map { header ->
                 async {
                     semaphore.withPermit {
                         val seasons = runCatching {
@@ -533,8 +541,8 @@ class RemoteCatalogFetcher(
             }.awaitAll()
 
             seriesHeaders += prefetched
-            if (parsedMetadata.size > prefetchLimit) {
-                seriesHeaders += parsedMetadata.drop(prefetchLimit)
+            if (orderedForPrefetch.size > prefetchLimit) {
+                seriesHeaders += orderedForPrefetch.drop(prefetchLimit)
             }
         }
 
@@ -572,10 +580,14 @@ class RemoteCatalogFetcher(
 
     private suspend fun fetchStreamIndexArray(url: String): JSONArray? {
         return try {
-            JSONArray(networkGateway.fetchText(url))
+            val text = networkGateway.fetchText(url).trim()
+            if (text.isEmpty()) return null
+            JSONArray(text)
         } catch (e: NonRetryableHttpException) {
             if (e.code == 401 || e.code == 403) throw e
             null
+        } catch (e: org.json.JSONException) {
+            throw IOException("Resposta JSON incompleta ou inválida do servidor Xtream.", e)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -647,13 +659,13 @@ class RemoteCatalogFetcher(
     ): List<Season> {
         val infoJson = JSONObject(infoText)
         val episodesObj = infoJson.optJSONObject("episodes") ?: return emptyList()
-        val seasons = mutableListOf<Season>()
+        val episodesBySeason = linkedMapOf<Int, MutableList<Episode>>()
         val seasonKeys = episodesObj.keys()
         while (seasonKeys.hasNext()) {
             val seasonKey = seasonKeys.next()
-            val seasonNum = seasonKey.toIntOrNull() ?: 1
+            val seasonNum = seasonKey.toIntOrNull()?.coerceAtLeast(1) ?: 1
             val epArray = episodesObj.optJSONArray(seasonKey) ?: continue
-            val episodes = mutableListOf<Episode>()
+            val episodes = episodesBySeason.getOrPut(seasonNum) { mutableListOf() }
             for (eIdx in 0 until epArray.length()) {
                 val epObj = epArray.optJSONObject(eIdx) ?: continue
                 val epId = epObj.optCleanString("id").takeIf { it.isNotEmpty() } ?: continue
@@ -711,15 +723,17 @@ class RemoteCatalogFetcher(
                     declaredFormatTag = epFormatTag
                 )
             }
-            if (episodes.isNotEmpty()) {
-                seasons += Season(
+        }
+        return episodesBySeason.entries
+            .filter { it.value.isNotEmpty() }
+            .map { (seasonNum, eps) ->
+                Season(
                     number = seasonNum,
                     title = "Temporada $seasonNum",
-                    episodes = episodes.sortedBy { it.episodeNumber }
+                    episodes = eps.distinctBy { it.id }.sortedBy { it.episodeNumber }
                 )
             }
-        }
-        return seasons.sortedBy { it.number }
+            .sortedBy { it.number }
     }
 
     private fun parseOptionalDurationMinutes(obj: JSONObject): Int? {

@@ -290,6 +290,7 @@ data class MediaItem(
     val playbackPositionMs: Long = 0L,
     val totalDurationMs: Long = if (durationMinutes > 0) durationMinutes * 60_000L else 0L,
     val lastWatchedEpisodeId: String? = null,
+    val lastWatchedVariantId: String? = null,
     val lastWatchedTimestampMs: Long = 0L,
     val xtreamSeriesId: String? = null,
     val rating: String? = null,
@@ -373,24 +374,26 @@ data class MediaItem(
     val primaryTrailer: TmdbTrailer?
         get() = trailers.firstOrNull()
 
+    private val flattenedEpisodes: List<Episode> by lazy(LazyThreadSafetyMode.NONE) {
+        if (seasons.isEmpty()) emptyList() else seasons.flatMap { it.episodes }
+    }
+
     val activeEpisode: Episode?
         get() {
             if (mediaType != MediaType.SERIES) return null
-            val allEpisodes = seasons.flatMap { it.episodes }
-            if (allEpisodes.isEmpty()) return null
+            if (flattenedEpisodes.isEmpty()) return null
             if (lastWatchedEpisodeId != null) {
-                allEpisodes.find { it.id == lastWatchedEpisodeId }?.let { return it }
+                flattenedEpisodes.find { it.id == lastWatchedEpisodeId }?.let { return it }
             }
-            return allEpisodes.firstOrNull { it.hasProgress } ?: allEpisodes.first()
+            return flattenedEpisodes.firstOrNull { it.hasProgress } ?: flattenedEpisodes.first()
         }
 
     val nextEpisodeAfterActive: Episode?
         get() {
             if (mediaType != MediaType.SERIES) return null
-            val allEpisodes = seasons.flatMap { it.episodes }
             val current = activeEpisode ?: return null
-            val idx = allEpisodes.indexOfFirst { it.id == current.id }
-            return if (idx >= 0 && idx + 1 < allEpisodes.size) allEpisodes[idx + 1] else null
+            val idx = flattenedEpisodes.indexOfFirst { it.id == current.id }
+            return if (idx >= 0 && idx + 1 < flattenedEpisodes.size) flattenedEpisodes[idx + 1] else null
         }
 
     val progressFraction: Float
@@ -406,14 +409,14 @@ data class MediaItem(
         get() = when (mediaType) {
             MediaType.LIVE_CHANNEL -> false
             MediaType.MOVIE -> playbackPositionMs > 5_000L && progressFraction < 0.96f
-            MediaType.SERIES -> seasons.flatMap { it.episodes }.any { it.hasProgress }
+            MediaType.SERIES -> flattenedEpisodes.any { it.hasProgress }
         }
 
     fun resolveResumePositionMs(episodeId: String? = null): Long = when (mediaType) {
         MediaType.LIVE_CHANNEL -> 0L
         MediaType.MOVIE -> if (progressFraction >= 0.96f) 0L else playbackPositionMs
         MediaType.SERIES -> {
-            val ep = episodeId?.let { id -> seasons.flatMap { it.episodes }.find { it.id == id } }
+            val ep = episodeId?.let { id -> flattenedEpisodes.find { it.id == id } }
                 ?: activeEpisode
             if (ep == null || ep.progressFraction >= 0.96f) 0L else ep.progressMs
         }
@@ -477,7 +480,18 @@ data class PlaybackRequest(
     val declaredQualityLabel: String? = null,
     val declaredHdrFormat: String? = null,
     val declaredAudioLabel: String? = null,
-    val formatTag: String? = null
+    val formatTag: String? = null,
+    val externalSubtitles: List<ExternalSubtitleTrack> = emptyList()
+) {
+    override fun toString(): String =
+        "PlaybackRequest(mediaItemId='$mediaItemId', title='$title', mediaType=$mediaType, variantId=$variantId, episodeId=$episodeId)"
+}
+
+data class ExternalSubtitleTrack(
+    val uri: String,
+    val label: String,
+    val language: String = "pt",
+    val mimeType: String? = null
 )
 
 enum class MobileCatalogFilter {
@@ -510,7 +524,10 @@ data class IptvSource(
     val autoSyncEnabled: Boolean = true,
     val syncIntervalHours: Int = 6,
     val hasCredentialDecryptionError: Boolean = false
-)
+) {
+    override fun toString(): String =
+        "IptvSource(id='$id', name='$name', type=$type, lastSyncItemCount=$lastSyncItemCount, hasCredentialDecryptionError=$hasCredentialDecryptionError)"
+}
 
 data class UserProfile(
     val id: String,

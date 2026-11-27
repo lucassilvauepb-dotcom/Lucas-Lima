@@ -19,7 +19,7 @@ data class StreamEndpoint(
 object CredentialRedactor {
 
     private val querySecretRegex = Regex(
-        pattern = "(?i)([?&](?:username|user|password|pass|token|key|api_key|auth|secret|sig|signature)=)([^&\\s]+)"
+        pattern = "(?i)([?&](?:username|user|password|pass|pwd|token|access_token|key|api_key|apikey|auth|auth_token|secret|session|sig|signature)=)([^&\\s]+)"
     )
     private val authHeaderRegex = Regex(
         pattern = "(?i)((?:Authorization\\s*:\\s*|Authorization=)?(?:Bearer|Basic|Digest)\\s+)([A-Za-z0-9._~+/=-]+)"
@@ -28,13 +28,13 @@ object CredentialRedactor {
         pattern = "(?i)(Cookie\\s*[:=]\\s*)([^\\r\\n]+)"
     )
     private val pipeHeadersRegex = Regex(
-        pattern = "\\|([^\\s]+)"
+        pattern = "\\|([^\\r\\n]+)"
     )
     private val userInfoRegex = Regex(
         pattern = "(https?://)([^/@\\s]+)@"
     )
     private val xtreamStreamPathRegex = Regex(
-        pattern = "(https?://[^/\\s]+/(?:live|movie|series)/)([^/\\s]+)/([^/\\s]+)(/)"
+        pattern = "(https?://[^/\\s]+(?:/[^/\\s]+)*?/(?:live|movie|series)/)([^/\\s]+)/([^/\\s]+)(/)"
     )
 
     private val knownXtreamEndpoints = setOf(
@@ -58,8 +58,12 @@ object CredentialRedactor {
             .replace(xtreamStreamPathRegex, "$1[REDACTED]/[REDACTED]$4")
             .replace(pipeHeadersRegex, "|[REDACTED_HEADERS]")
         for (secret in sensitiveValues) {
-            if (secret.length >= 2) {
+            if (secret.length >= 3) {
                 sanitized = sanitized.replace(secret, "[REDACTED]")
+                val urlEncoded = runCatching { java.net.URLEncoder.encode(secret, "UTF-8") }.getOrNull()
+                if (!urlEncoded.isNullOrBlank() && urlEncoded != secret && urlEncoded.length >= 3) {
+                    sanitized = sanitized.replace(urlEncoded, "[REDACTED]")
+                }
             }
         }
         return sanitized
@@ -100,7 +104,11 @@ object CredentialRedactor {
     fun normalizeServerBaseUrl(rawUrl: String): String {
         val trimmed = rawUrl.trim().substringBefore('|').trim()
         if (trimmed.isBlank()) return ""
-        val parsed = trimmed.toHttpUrlOrNull() ?: return trimmed.trimEnd('/')
+        val parsed = trimmed.toHttpUrlOrNull()
+        if (parsed == null) {
+            val withoutUserInfo = trimmed.replace(userInfoRegex, "$1")
+            return withoutUserInfo.substringBefore('?').substringBefore('#').trimEnd('/')
+        }
         val segments = parsed.pathSegments
             .dropLastWhile { it.isBlank() }
             .toMutableList()
@@ -167,7 +175,11 @@ object CredentialRedactor {
     fun parseKeyValueHeaders(rawHeaderQuery: String): Map<String, String> {
         if (rawHeaderQuery.isBlank()) return emptyMap()
         val result = linkedMapOf<String, String>()
-        val delimiter = if (rawHeaderQuery.contains('&') || rawHeaderQuery.contains('=')) '&' else ';'
+        val delimiter = when {
+            rawHeaderQuery.contains('&') -> '&'
+            rawHeaderQuery.contains(';') -> ';'
+            else -> '&'
+        }
         rawHeaderQuery.split(delimiter).forEach { pair ->
             val eqIdx = pair.indexOf('=')
             if (eqIdx <= 0 || eqIdx >= pair.lastIndex) return@forEach

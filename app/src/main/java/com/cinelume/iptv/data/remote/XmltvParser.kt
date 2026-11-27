@@ -3,6 +3,7 @@ package com.cinelume.iptv.data.remote
 import android.util.Xml
 import com.cinelume.iptv.domain.model.EpgProgram
 import org.xmlpull.v1.XmlPullParser
+import java.io.Reader
 import java.io.StringReader
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -13,11 +14,33 @@ import java.util.TimeZone
  */
 object XmltvParser {
 
-    private const val MAX_PROGRAMS = 8_000
+    private const val MAX_PROGRAMS = 25_000
+    private const val MAX_PROGRAMS_PER_CHANNEL = 60
+
+    private val dateFormats = ThreadLocal.withInitial {
+        listOf(
+            "yyyyMMddHHmmss Z",
+            "yyyyMMddHHmmssZ",
+            "yyyyMMddHHmmss",
+            "yyyyMMddHHmm Z",
+            "yyyyMMddHHmmZ",
+            "yyyyMMddHHmm"
+        ).map { pattern ->
+            SimpleDateFormat(pattern, Locale.ROOT).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+                isLenient = false
+            }
+        }
+    }
 
     fun parse(xmlContent: String): List<EpgProgram> {
         if (xmlContent.isBlank()) return emptyList()
+        return parse(StringReader(xmlContent))
+    }
+
+    fun parse(reader: Reader): List<EpgProgram> {
         val programs = mutableListOf<EpgProgram>()
+        val perChannelCount = hashMapOf<String, Int>()
 
         runCatching {
             val parser = Xml.newPullParser().apply {
@@ -25,15 +48,15 @@ object XmltvParser {
                 runCatching { setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false) }
                 runCatching { setFeature(XmlPullParser.FEATURE_VALIDATION, false) }
                 runCatching { setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false) }
-                setInput(StringReader(xmlContent))
+                setInput(reader)
             }
 
             var currentChannelId: String? = null
             var currentStartMs = 0L
             var currentEndMs = 0L
-            var currentTitle = ""
-            var currentDesc = ""
-            var currentCategory = ""
+            val currentTitle = StringBuilder()
+            val currentDesc = StringBuilder()
+            val currentCategory = StringBuilder()
             var activeTag: String? = null
 
             var eventType = parser.eventType
@@ -45,42 +68,51 @@ object XmltvParser {
                             currentChannelId = parser.getAttributeValue(null, "channel")?.trim()
                             currentStartMs = parseXmltvTimestamp(parser.getAttributeValue(null, "start"))
                             currentEndMs = parseXmltvTimestamp(parser.getAttributeValue(null, "stop"))
-                            currentTitle = ""
-                            currentDesc = ""
-                            currentCategory = ""
-                        } else if (currentChannelId != null) {
+                            currentTitle.clear()
+                            currentDesc.clear()
+                            currentCategory.clear()
+                            activeTag = null
+                        } else if (currentChannelId != null && (name == "title" || name == "desc" || name == "category")) {
                             activeTag = name
                         }
                     }
 
-                    XmlPullParser.TEXT -> {
-                        val text = parser.text?.trim().orEmpty()
+                    XmlPullParser.TEXT, XmlPullParser.CDSECT -> {
+                        val text = parser.text.orEmpty()
                         if (currentChannelId != null && text.isNotEmpty()) {
                             when (activeTag) {
-                                "title" -> if (currentTitle.isEmpty()) currentTitle = text
-                                "desc" -> if (currentDesc.isEmpty()) currentDesc = text
-                                "category" -> if (currentCategory.isEmpty()) currentCategory = text
+                                "title" -> currentTitle.append(text)
+                                "desc" -> currentDesc.append(text)
+                                "category" -> currentCategory.append(text)
                             }
                         }
                     }
 
                     XmlPullParser.END_TAG -> {
                         val name = parser.name.lowercase(Locale.ROOT)
-                        if (name == "programme" && !currentChannelId.isNullOrBlank() && currentTitle.isNotBlank()) {
-                            if (currentEndMs > currentStartMs) {
-                                programs += EpgProgram(
-                                    id = "${currentChannelId}_${currentStartMs}_${programs.size}",
-                                    channelId = currentChannelId,
-                                    title = currentTitle,
-                                    description = currentDesc,
-                                    startTimeMs = currentStartMs,
-                                    endTimeMs = currentEndMs,
-                                    category = currentCategory
-                                )
+                        if (name == "programme") {
+                            val chId = currentChannelId
+                            val titleText = currentTitle.toString().trim()
+                            if (!chId.isNullOrBlank() && titleText.isNotBlank() && currentEndMs > currentStartMs) {
+                                val count = perChannelCount[chId] ?: 0
+                                if (count < MAX_PROGRAMS_PER_CHANNEL) {
+                                    perChannelCount[chId] = count + 1
+                                    programs += EpgProgram(
+                                        id = "${chId}_${currentStartMs}_${programs.size}",
+                                        channelId = chId,
+                                        title = titleText,
+                                        description = currentDesc.toString().trim(),
+                                        startTimeMs = currentStartMs,
+                                        endTimeMs = currentEndMs,
+                                        category = currentCategory.toString().trim()
+                                    )
+                                }
                             }
                             currentChannelId = null
+                            activeTag = null
+                        } else if (name == activeTag) {
+                            activeTag = null
                         }
-                        activeTag = null
                     }
                 }
                 eventType = parser.next()
@@ -92,18 +124,16 @@ object XmltvParser {
 
     internal fun parseXmltvTimestamp(raw: String?): Long {
         if (raw.isNullOrBlank()) return 0L
-        val cleaned = raw.trim()
-        val formats = listOf(
-            "yyyyMMddHHmmss Z",
-            "yyyyMMddHHmmssZ",
-            "yyyyMMddHHmmss"
-        )
-        for (pattern in formats) {
-            val parsed = runCatching {
-                SimpleDateFormat(pattern, Locale.ROOT).apply {
-                    timeZone = TimeZone.getTimeZone("UTC")
-                }.parse(cleaned)?.time
-            }.getOrNull()
+        var cleaned = raw.trim()
+        if (cleaned.endsWith("Z", ignoreCase = true) && cleaned.length >= 13) {
+            cleaned = cleaned.dropLast(1).trimEnd() + "+0000"
+        } else {
+            val isoOffset = Regex("""([+-]\d{2}):(\d{2})$""")
+            cleaned = isoOffset.replace(cleaned, "$1$2")
+        }
+        val formatters = dateFormats.get().orEmpty()
+        for (formatter in formatters) {
+            val parsed = runCatching { formatter.parse(cleaned)?.time }.getOrNull()
             if (parsed != null) return parsed
         }
         return 0L

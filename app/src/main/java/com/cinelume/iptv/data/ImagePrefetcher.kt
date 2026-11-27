@@ -75,8 +75,9 @@ object ImagePrefetcher {
             }
         }
 
-        // Prioritize Continue Watching and My List before general rails
+        // Prioritize Continue Watching and My List before general rails, skipping empty sections
         val prioritizedSections = sections
+            .filter { it.items.isNotEmpty() }
             .sortedBy { section ->
                 when (section.id) {
                     CatalogSectionId.CONTINUE_WATCHING -> 0

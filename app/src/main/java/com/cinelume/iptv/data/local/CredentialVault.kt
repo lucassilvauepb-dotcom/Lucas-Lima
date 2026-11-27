@@ -60,10 +60,12 @@ object CredentialVault {
 
     fun decrypt(storedValue: String): String = decryptOrNull(storedValue).orEmpty()
 
-    private fun getOrCreateKey(): SecretKey? {
+    private val keyLock = Any()
+
+    private fun getOrCreateKey(): SecretKey? = synchronized(keyLock) {
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         val existing = keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry
-        if (existing != null) return existing.secretKey
+        if (existing != null) return@synchronized existing.secretKey
 
         val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
         val spec = KeyGenParameterSpec.Builder(
@@ -76,6 +78,6 @@ object CredentialVault {
             .setRandomizedEncryptionRequired(true)
             .build()
         keyGenerator.init(spec)
-        return keyGenerator.generateKey()
+        return@synchronized keyGenerator.generateKey()
     }
 }
