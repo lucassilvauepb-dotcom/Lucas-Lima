@@ -43,7 +43,9 @@ class DataStoreTmdbSettingsRepository(
     private val dataStore = context.applicationContext.tmdbSettingsDataStore
 
     override val settings: Flow<TmdbSettings> = dataStore.data.map { prefs ->
-        val rawCred = resolveCredentialFromPrefs(prefs)
+        val personal = storedCredential(prefs)
+        val builtIn = builtInCredential()
+        val rawCred = personal.ifBlank { builtIn }
         TmdbSettings(
             tmdbEnabled = prefs[KEY_TMDB_ENABLED] ?: true,
             hasCredential = rawCred.isNotBlank(),
@@ -53,13 +55,15 @@ class DataStoreTmdbSettingsRepository(
                 ?: TmdbImageQuality.BALANCED,
             logosEnabled = prefs[KEY_LOGOS_ENABLED] ?: true,
             trailersEnabled = prefs[KEY_TRAILERS_ENABLED] ?: true,
-            castEnabled = prefs[KEY_CAST_ENABLED] ?: true
+            castEnabled = prefs[KEY_CAST_ENABLED] ?: true,
+            hasBuiltInCredential = builtIn.isNotBlank(),
+            hasPersonalCredential = personal.isNotBlank()
         )
     }.flowOn(Dispatchers.IO)
 
     override suspend fun getActiveCredential(): String {
         val prefs = dataStore.data.first()
-        return resolveCredentialFromPrefs(prefs)
+        return storedCredential(prefs).ifBlank { builtInCredential() }
     }
 
     override suspend fun setTmdbEnabled(enabled: Boolean) {
@@ -67,10 +71,7 @@ class DataStoreTmdbSettingsRepository(
     }
 
     override suspend fun setCredential(rawCredential: String) {
-        val cleaned = rawCredential.trim()
-            .removePrefix("Bearer ")
-            .removePrefix("bearer ")
-            .trim()
+        val cleaned = TmdbCredentialPolicy.normalize(rawCredential)
         dataStore.edit { prefs ->
             if (cleaned.isEmpty()) {
                 prefs.remove(KEY_ENCRYPTED_CREDENTIAL)
@@ -105,17 +106,17 @@ class DataStoreTmdbSettingsRepository(
         dataStore.edit { it[KEY_CAST_ENABLED] = enabled }
     }
 
-    private fun resolveCredentialFromPrefs(prefs: Preferences): String {
+    private fun storedCredential(prefs: Preferences): String {
         val storedEncrypted = prefs[KEY_ENCRYPTED_CREDENTIAL]
         val stored = if (!storedEncrypted.isNullOrBlank()) {
             CredentialVault.decrypt(storedEncrypted).trim()
         } else {
             ""
         }
-        if (stored.isNotBlank()) return stored
-        val buildKey = BuildConfig.TMDB_API_KEY.trim()
-        return if (buildKey == "TMDB_API_KEY_DEFAULT_VALUE") "" else buildKey
+        return TmdbCredentialPolicy.normalize(stored)
     }
+
+    private fun builtInCredential(): String = TmdbCredentialPolicy.normalize(BuildConfig.TMDB_API_KEY)
 
     companion object {
         private val KEY_TMDB_ENABLED = booleanPreferencesKey("tmdb_enabled_v1")
@@ -140,11 +141,13 @@ class InMemoryTmdbSettingsRepository(
     initialCredential: String = ""
 ) : TmdbSettingsRepository {
 
-    private var credential: String = initialCredential.trim()
+    private var credential: String = TmdbCredentialPolicy.normalize(initialCredential)
     private val _state = MutableStateFlow(
         initialSettings.copy(
             hasCredential = credential.isNotBlank(),
-            credentialMaskedPreview = DataStoreTmdbSettingsRepository.maskCredential(credential)
+            credentialMaskedPreview = DataStoreTmdbSettingsRepository.maskCredential(credential),
+            hasPersonalCredential = credential.isNotBlank(),
+            hasBuiltInCredential = false
         )
     )
     override val settings: Flow<TmdbSettings> = _state.asStateFlow()
@@ -156,16 +159,18 @@ class InMemoryTmdbSettingsRepository(
     }
 
     override suspend fun setCredential(rawCredential: String) {
-        credential = rawCredential.trim().removePrefix("Bearer ").trim()
+        credential = TmdbCredentialPolicy.normalize(rawCredential)
         _state.value = _state.value.copy(
             hasCredential = credential.isNotBlank(),
-            credentialMaskedPreview = DataStoreTmdbSettingsRepository.maskCredential(credential)
+            credentialMaskedPreview = DataStoreTmdbSettingsRepository.maskCredential(credential),
+            hasPersonalCredential = credential.isNotBlank(),
+            hasBuiltInCredential = false
         )
     }
 
     override suspend fun clearCredential() {
         credential = ""
-        _state.value = _state.value.copy(hasCredential = false, credentialMaskedPreview = "")
+        _state.value = _state.value.copy(hasCredential = false, credentialMaskedPreview = "", hasPersonalCredential = false)
     }
 
     override suspend fun setPreferredLanguage(language: String) {

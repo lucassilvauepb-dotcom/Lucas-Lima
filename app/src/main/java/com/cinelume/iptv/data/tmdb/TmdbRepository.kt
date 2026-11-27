@@ -15,6 +15,7 @@ import com.cinelume.iptv.domain.model.TmdbEnrichment
 import com.cinelume.iptv.domain.model.TmdbEpisodeMetadata
 import com.cinelume.iptv.domain.model.TmdbImageQuality
 import com.cinelume.iptv.domain.model.TmdbSettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -180,6 +181,8 @@ class RoomTmdbRepository(
 
         try {
             val result = requestSemaphore.withPermit {
+                // Requests already waiting for a slot must also honor a later HTTP 429.
+                if (clockMs() < rateLimitedUntilFlow.value) return@withPermit cached?.takeIf { !it.isMiss }?.toDomain()
                 fetchAndPersistEnrichment(
                     query = query,
                     credential = credential,
@@ -190,6 +193,10 @@ class RoomTmdbRepository(
             }
             newDeferred.complete(result)
             result
+        } catch (cancelled: CancellationException) {
+            // A waiting consumer can retry rather than inherit a cancelled owner's job.
+            newDeferred.complete(cached?.takeIf { !it.isMiss }?.toDomain())
+            throw cancelled
         } catch (t: Throwable) {
             newDeferred.complete(cached?.takeIf { !it.isMiss }?.toDomain())
             cached?.takeIf { !it.isMiss }?.toDomain()
@@ -259,6 +266,7 @@ class RoomTmdbRepository(
 
         try {
             val outcome = requestSemaphore.withPermit {
+                if (clockMs() < rateLimitedUntilFlow.value) return@withPermit TmdbApiOutcome.NetworkFailure("TMDB temporariamente limitado")
                 networkGateway.fetchSeasonEpisodes(
                     credential = credential,
                     tmdbId = tmdbId,
@@ -289,6 +297,9 @@ class RoomTmdbRepository(
             }
             newDeferred.complete(episodes)
             episodes
+        } catch (cancelled: CancellationException) {
+            newDeferred.complete(cached?.let { decodeTmdbEpisodes(it.episodesJson) }.orEmpty())
+            throw cancelled
         } catch (_: Throwable) {
             val fallback = cached?.let { decodeTmdbEpisodes(it.episodesJson) }.orEmpty()
             newDeferred.complete(fallback)

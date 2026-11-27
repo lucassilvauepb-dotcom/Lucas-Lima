@@ -179,16 +179,20 @@
     <string name="details_trailer_unavailable">Nenhum aplicativo compatível encontrado para abrir o trailer oficial.</string>
 
     <string name="nav_tmdb_settings">TMDB</string>
-    <string name="tmdb_settings_title">TMDB e Experiência Cinema</string>
+    <string name="tmdb_settings_title">TMDB integrado</string>
     <string name="tmdb_settings_subtitle">Enriqueça pôsteres, backdrops, logotipos, elenco, sinopses e trailers oficiais sem alterar os nomes ou links originais das suas fontes IPTV.</string>
     <string name="tmdb_enable_title">Ativar integração com TMDB</string>
     <string name="tmdb_enable_desc">Atualiza metadados oficiais em segundo plano para filmes e séries disponíveis nas suas listas.</string>
     <string name="tmdb_credential_heading">Credencial da API do TMDB</string>
     <string name="tmdb_credential_hint">API Key (v3) ou Token Bearer (v4)</string>
     <string name="tmdb_credential_configured">Credencial configurada (%1$s)</string>
-    <string name="tmdb_credential_not_configured">Nenhuma credencial configurada (modo IPTV padrão)</string>
+    <string name="tmdb_credential_not_configured">TMDB aguardando configuração (IPTV continua funcionando)</string>
     <string name="tmdb_credential_save">Salvar credencial</string>
-    <string name="tmdb_credential_clear">Remover</string>
+    <string name="tmdb_credential_clear">Remover pessoal</string>
+    <string name="tmdb_native_ready">Integração nativa disponível. Uma credencial pessoal é opcional e tem prioridade sobre a credencial integrada.</string>
+    <string name="tmdb_native_setup">Use uma chave própria do TMDB uma única vez. Os metadados são carregados automaticamente, sem alterar sua lista IPTV.</string>
+    <string name="tmdb_open_api_settings">Obter chave no TMDB</string>
+    <string name="tmdb_open_api_fallback">Abra www.themoviedb.org/settings/api no celular ou computador.</string>
     <string name="tmdb_language_heading">Idioma preferido</string>
     <string name="tmdb_quality_heading">Qualidade das imagens</string>
     <string name="tmdb_quality_economy">Econômica</string>

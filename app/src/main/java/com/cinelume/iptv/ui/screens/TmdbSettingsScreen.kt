@@ -1,5 +1,7 @@
 package com.cinelume.iptv.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -53,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -101,6 +104,8 @@ fun TmdbSettingsScreen(
     BackHandler(onBack = onBack)
 
     var credentialInput by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    var setupLinkUnavailable by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -196,7 +201,7 @@ fun TmdbSettingsScreen(
                         }
                         QualityBadge(
                             label = if (settings.hasCredential) {
-                                settings.credentialMaskedPreview.ifBlank { "Ativa" }
+                                if (settings.hasPersonalCredential) "Pessoal" else "Integrada"
                             } else {
                                 "Opcional"
                             },
@@ -216,6 +221,22 @@ fun TmdbSettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = if (settings.hasCredential) LumeTeal else TextSecondary
                     )
+
+                    Text(
+                        text = stringResource(if (settings.hasBuiltInCredential) R.string.tmdb_native_ready else R.string.tmdb_native_setup),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    if (!settings.hasCredential) {
+                        OutlinedButton(onClick = {
+                            setupLinkUnavailable = runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.themoviedb.org/settings/api")))
+                            }.isFailure
+                        }) { Text(stringResource(R.string.tmdb_open_api_settings)) }
+                        if (setupLinkUnavailable) {
+                            Text(stringResource(R.string.tmdb_open_api_fallback), color = TextSecondary)
+                        }
+                    }
 
                     OutlinedTextField(
                         value = credentialInput,
@@ -257,7 +278,7 @@ fun TmdbSettingsScreen(
                             Text(text = stringResource(R.string.tmdb_credential_save))
                         }
 
-                        if (settings.hasCredential) {
+                        if (settings.hasPersonalCredential) {
                             OutlinedButton(
                                 onClick = {
                                     credentialInput = ""

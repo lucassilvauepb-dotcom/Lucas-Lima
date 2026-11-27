@@ -14,6 +14,7 @@ import com.cinelume.iptv.data.tmdb.InMemoryTmdbSettingsRepository
 import com.cinelume.iptv.data.tmdb.NoOpTmdbRepository
 import com.cinelume.iptv.data.tmdb.RoomTmdbRepository
 import com.cinelume.iptv.data.tmdb.TitleNormalizer
+import com.cinelume.iptv.data.tmdb.TmdbCredentialPolicy
 import com.cinelume.iptv.data.tmdb.TmdbRepository
 import com.cinelume.iptv.data.tmdb.TmdbSettingsRepository
 import com.cinelume.iptv.domain.model.CatalogSection
@@ -50,6 +51,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -271,7 +273,7 @@ class CineLumeViewModel(
                 .collect { (_, shouldEnrich, signature, _) ->
                     if (shouldEnrich && signature != lastEnrichedSignature) {
                         lastEnrichedSignature = signature
-                        triggerProgressiveTmdbEnrichment(forceRefresh = false)
+                        triggerProgressiveTmdbEnrichment(forceRefresh = false, sourceItems = repoSnapshotFlow.replayCache.lastOrNull()?.items)
                     }
                 }
         }
@@ -957,8 +959,13 @@ class CineLumeViewModel(
     }
 
     fun saveTmdbCredential(rawCredential: String) {
+        val normalized = TmdbCredentialPolicy.normalize(rawCredential)
+        if (normalized.isBlank()) {
+            transientState.update { it.copy(tmdbDiagnostic = null, tmdbStatusMessage = "Informe uma chave ou token TMDB válido.") }
+            return
+        }
         viewModelScope.launch {
-            tmdbSettingsRepository.setCredential(rawCredential)
+            tmdbSettingsRepository.setCredential(normalized)
             lastEnrichedSignature = null
             transientState.update {
                 it.copy(
@@ -977,11 +984,15 @@ class CineLumeViewModel(
             activeTmdbJob?.cancel()
             tmdbRepository.cancelOngoingEnrichment()
             tmdbSettingsRepository.clearCredential()
+            lastEnrichedSignature = null
             transientState.update {
                 it.copy(
                     tmdbDiagnostic = null,
-                    tmdbStatusMessage = "Credencial TMDB removida."
+                    tmdbStatusMessage = "Credencial pessoal removida. A integrada, se disponível, continua ativa."
                 )
+            }
+            if (tmdbSettingsRepository.settings.first().hasCredential) {
+                triggerProgressiveTmdbEnrichment(forceRefresh = false)
             }
         }
     }
@@ -1052,8 +1063,8 @@ class CineLumeViewModel(
         }
     }
 
-    private fun triggerProgressiveTmdbEnrichment(forceRefresh: Boolean) {
-        val itemsSnapshot = uiState.value.allItems
+    private fun triggerProgressiveTmdbEnrichment(forceRefresh: Boolean, sourceItems: List<MediaItem>? = null) {
+        val itemsSnapshot = sourceItems ?: uiState.value.allItems
         if (itemsSnapshot.isEmpty()) return
         activeTmdbJob?.cancel()
         activeTmdbJob = viewModelScope.launch {
@@ -1062,7 +1073,7 @@ class CineLumeViewModel(
                 // Prioritize hero + personal items first, then general catalog progressively
                 val hero = uiState.value.heroItem
                 val ordered = buildList {
-                    if (hero != null) add(hero)
+                    if (hero != null && itemsSnapshot.any { it.id == hero.id }) add(hero)
                     addAll(itemsSnapshot.filter { it.hasContinueWatchingProgress || it.isInMyList })
                     addAll(itemsSnapshot)
                 }.distinctBy { it.id }
