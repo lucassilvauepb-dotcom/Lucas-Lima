@@ -17,6 +17,7 @@ import com.cinelume.iptv.data.tmdb.TitleNormalizer
 import com.cinelume.iptv.data.tmdb.TmdbRepository
 import com.cinelume.iptv.data.tmdb.TmdbSettingsRepository
 import com.cinelume.iptv.domain.model.CatalogSection
+import com.cinelume.iptv.domain.model.requiredBrowseSections
 import com.cinelume.iptv.domain.model.CatalogSectionId
 import com.cinelume.iptv.domain.model.ChannelEpgRow
 import com.cinelume.iptv.domain.model.EpgProgram
@@ -49,6 +50,7 @@ import com.cinelume.iptv.domain.model.matchesCatalogCategory
 import com.cinelume.iptv.domain.model.matchesCatalogType
 import com.cinelume.iptv.domain.model.isAllowedForKids
 import com.cinelume.iptv.domain.model.catalogSearchContains
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -160,6 +162,7 @@ class CineLumeViewModel(
 
     private val transientState = MutableStateFlow(TransientUiState())
     private var activeSyncJob: Job? = null
+    private var syncingSourceId: String? = null
     private var activeTmdbJob: Job? = null
     private var lastAutoSyncedSourceId: String? = null
     private var lastEnrichedSignature: String? = null
@@ -884,7 +887,9 @@ class CineLumeViewModel(
     }
 
     fun refreshSourceInBackground(sourceId: String) {
+        if (activeSyncJob?.isActive == true && syncingSourceId == sourceId) return
         activeSyncJob?.cancel()
+        syncingSourceId = sourceId
         activeSyncJob = viewModelScope.launch {
             if (!connectivityChecker.isOnline() && sourceId != DefaultIds.DEMO_SOURCE_ID) {
                 transientState.update {
@@ -901,7 +906,13 @@ class CineLumeViewModel(
             transientState.update {
                 it.copy(isOfflineMode = false, syncBanner = SyncBannerState.Syncing)
             }
-            val result = catalogRepository.syncSource(sourceId)
+            val result = try {
+                catalogRepository.syncSource(sourceId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Result.failure(IllegalStateException("Não foi possível concluir a sincronização."))
+            }
             result.fold(
                 onSuccess = { count ->
                     transientState.update {
@@ -1317,10 +1328,14 @@ class CineLumeViewModel(
             val editorialIds = mutableSetOf<String>()
             val editorialSections = EDITORIAL_SECTIONS
             // A selected category must remain browsable even when its Home rail is hidden.
+            val required = requiredBrowseSections(mobileFilter, selectedCategory)
+            val configured = preferences.sections.filter { it.isVisible }
             val visiblePrefs = if (selectedCategory != null) {
-                listOf(CatalogSectionId.MOVIES, CatalogSectionId.SERIES, CatalogSectionId.LIVE_TV)
+                required.map { SectionPreference(it, true) }
+            } else {
+                configured + required.filterNot { id -> configured.any { it.id == id } }
                     .map { SectionPreference(it, true) }
-            } else preferences.sections.filter { it.isVisible }
+            }
             return visiblePrefs
                 .mapNotNull { sectionPref ->
                     val sectionItems = when (sectionPref.id) {

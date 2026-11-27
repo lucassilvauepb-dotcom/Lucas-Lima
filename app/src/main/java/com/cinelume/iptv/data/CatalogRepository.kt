@@ -20,6 +20,7 @@ import com.cinelume.iptv.domain.model.EpgProgram
 import com.cinelume.iptv.domain.model.Episode
 import com.cinelume.iptv.domain.model.IptvSource
 import com.cinelume.iptv.domain.model.MediaItem
+import com.cinelume.iptv.domain.model.missingCachedCatalogTypes
 import com.cinelume.iptv.domain.model.MediaType
 import com.cinelume.iptv.domain.model.MediaVariant
 import com.cinelume.iptv.domain.model.PlaybackVerifiedTelemetry
@@ -28,6 +29,8 @@ import com.cinelume.iptv.domain.model.SourceType
 import com.cinelume.iptv.domain.model.UserProfile
 import com.cinelume.iptv.domain.model.VideoQuality
 import com.cinelume.iptv.domain.model.WatchHistoryEntry
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -488,6 +491,7 @@ class RoomCatalogRepository(
         }
 
         val fetchResult = remoteFetcher.fetchSource(source)
+        coroutineContext.ensureActive()
         return@withContext fetchResult.fold(
             onSuccess = { payload ->
                 if (payload.items.isEmpty()) {
@@ -500,6 +504,15 @@ class RoomCatalogRepository(
                     )
                     Result.failure(IllegalStateException("Resposta vazia • Cache preservado."))
                 } else {
+                    val missing = missingCachedCatalogTypes(
+                        existingCachedEntities.mapTo(hashSetOf()) { it.mediaType },
+                        payload.items.mapTo(hashSetOf()) { it.mediaType.name }
+                    )
+                    if (missing.isNotEmpty()) {
+                        val reason = "Resposta incompleta • Uma seção inteira desapareceu. Cache anterior preservado."
+                        dao.updateSourceSyncMeta(sourceId, source.lastSyncMs, existingCachedEntities.size, reason)
+                        return@withContext Result.failure(IllegalStateException(reason))
+                    }
                     val mergedItems = payload.items.map { item ->
                         val withSeasons = if (item.mediaType == MediaType.SERIES && item.seasons.isEmpty() && item.xtreamSeriesId != null) {
                             val cachedSeasons = previouslyLoadedSeasons[item.xtreamSeriesId]
@@ -568,6 +581,7 @@ class RoomCatalogRepository(
                             seasons = mergedSeasons
                         )
                     }
+                    coroutineContext.ensureActive()
                     val replaced = dao.replaceCatalogIfValid(
                         sourceId,
                         mergedItems.mapIndexed { idx, item -> item.toCachedEntity(sourceId, idx) }

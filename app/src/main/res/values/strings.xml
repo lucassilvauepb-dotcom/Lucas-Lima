@@ -163,6 +163,9 @@
     <string name="home_empty_source_subtitle">Verifique a conexão, sincronize novamente ou gerencie suas fontes IPTV.</string>
     <string name="home_empty_category_subtitle">Nenhum título encontrado na categoria \"%1$s\".</string>
     <string name="action_clear_category">Mostrar todas as categorias</string>
+    <string name="home_empty_filter_title">Nenhum título corresponde ao filtro</string>
+    <string name="home_empty_filter_subtitle">Selecione outro tipo ou categoria, ou sincronize a fonte.</string>
+    <string name="home_waiting_catalog_subtitle">Carregando os conteúdos da fonte. O catálogo será exibido assim que estiver disponível.</string>
     <string name="home_loading_cache">Preparando catálogo em cache…</string>
 
     <!-- Stage 6: TMDB & Premium Cinema Experience -->

@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.sp
 import com.cinelume.iptv.R
 import com.cinelume.iptv.data.ImagePrefetcher
 import com.cinelume.iptv.domain.model.CatalogSection
+import com.cinelume.iptv.domain.model.catalogWaitingForContent
 import com.cinelume.iptv.domain.model.CatalogSectionId
 import com.cinelume.iptv.domain.model.GenreCatalogSection
 import com.cinelume.iptv.domain.model.MediaItem
@@ -584,10 +585,12 @@ fun MobileHomeScreen(
                         }
                     }
 
-                    if (uiState.sections.isEmpty() && !uiState.isCacheInitializing) {
+                    if (uiState.sections.isEmpty() && uiState.genreSections.isEmpty()) {
                         item(key = "mobile_empty_state", contentType = "empty_state") {
                             MobileEmptyCatalogCard(
                                 selectedCategory = uiState.selectedCategory,
+                                waitingForCatalog = catalogWaitingForContent(uiState.isCacheInitializing, uiState.syncBanner),
+                                filtered = uiState.mobileFilter != MobileCatalogFilter.ALL || uiState.allItems.isNotEmpty(),
                                 onClearCategory = { onSelectCategory(null) },
                                 onRetrySync = onRefreshActiveSource,
                                 onOpenSources = onOpenSources
@@ -657,6 +660,8 @@ fun MobileHomeScreen(
 @Composable
 private fun MobileEmptyCatalogCard(
     selectedCategory: String?,
+    waitingForCatalog: Boolean,
+    filtered: Boolean,
     onClearCategory: () -> Unit,
     onRetrySync: () -> Unit,
     onOpenSources: () -> Unit
@@ -673,19 +678,25 @@ private fun MobileEmptyCatalogCard(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            text = stringResource(R.string.home_empty_source_title),
+            text = stringResource(when {
+                waitingForCatalog -> R.string.home_loading_cache
+                selectedCategory != null || filtered -> R.string.home_empty_filter_title
+                else -> R.string.home_empty_source_title
+            }),
             style = MaterialTheme.typography.titleLarge,
             color = TextPrimary
         )
         Text(
-            text = if (selectedCategory != null) {
-                stringResource(R.string.home_empty_category_subtitle, selectedCategory)
-            } else {
-                stringResource(R.string.home_empty_source_subtitle)
+            text = when {
+                waitingForCatalog -> stringResource(R.string.home_waiting_catalog_subtitle)
+                selectedCategory != null -> stringResource(R.string.home_empty_category_subtitle, selectedCategory)
+                filtered -> stringResource(R.string.home_empty_filter_subtitle)
+                else -> stringResource(R.string.home_empty_source_subtitle)
             },
             style = MaterialTheme.typography.bodyMedium,
             color = TextSecondary
         )
+        if (waitingForCatalog) return@Column
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (selectedCategory != null) {
                 Button(

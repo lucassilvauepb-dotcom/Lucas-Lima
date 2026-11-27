@@ -81,10 +81,12 @@ import androidx.tv.material3.Text
 import com.cinelume.iptv.R
 import com.cinelume.iptv.data.ImagePrefetcher
 import com.cinelume.iptv.domain.model.CatalogSection
+import com.cinelume.iptv.domain.model.catalogWaitingForContent
 import com.cinelume.iptv.domain.model.CatalogSectionId
 import com.cinelume.iptv.domain.model.GenreCatalogSection
 import com.cinelume.iptv.domain.model.MediaItem
 import com.cinelume.iptv.domain.model.MediaType
+import com.cinelume.iptv.domain.model.MobileCatalogFilter
 import com.cinelume.iptv.domain.model.SourceType
 import com.cinelume.iptv.domain.model.SyncBannerState
 import com.cinelume.iptv.player.HeroPreviewUiSnapshot
@@ -310,10 +312,12 @@ fun TvHomeScreen(
                     }
                 }
 
-                if (uiState.sections.isEmpty() && !uiState.isCacheInitializing) {
+                if (uiState.sections.isEmpty() && uiState.genreSections.isEmpty()) {
                     item(key = "tv_empty_state", contentType = "empty_state") {
                         TvEmptyCatalogCard(
                             selectedCategory = uiState.selectedCategory,
+                            waitingForCatalog = catalogWaitingForContent(uiState.isCacheInitializing, uiState.syncBanner),
+                            filtered = uiState.mobileFilter != MobileCatalogFilter.ALL || uiState.allItems.isNotEmpty(),
                             onClearCategory = { onSelectCategory(null) },
                             onRetrySync = onRefreshActiveSource,
                             onOpenSources = onOpenSources
@@ -1185,13 +1189,15 @@ private fun TvCategoryChip(
 @Composable
 private fun TvEmptyCatalogCard(
     selectedCategory: String?,
+    waitingForCatalog: Boolean,
+    filtered: Boolean,
     onClearCategory: () -> Unit,
     onRetrySync: () -> Unit,
     onOpenSources: () -> Unit
 ) {
     val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(selectedCategory) {
-        runCatching { focusRequester.requestFocus() }
+    LaunchedEffect(selectedCategory, waitingForCatalog) {
+        if (!waitingForCatalog) runCatching { focusRequester.requestFocus() }
     }
     Column(
         modifier = Modifier
@@ -1205,19 +1211,25 @@ private fun TvEmptyCatalogCard(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = stringResource(R.string.home_empty_source_title),
+            text = stringResource(when {
+                waitingForCatalog -> R.string.home_loading_cache
+                selectedCategory != null || filtered -> R.string.home_empty_filter_title
+                else -> R.string.home_empty_source_title
+            }),
             style = MaterialTheme.typography.headlineSmall,
             color = TextPrimary
         )
         Text(
-            text = if (selectedCategory != null) {
-                stringResource(R.string.home_empty_category_subtitle, selectedCategory)
-            } else {
-                stringResource(R.string.home_empty_source_subtitle)
+            text = when {
+                waitingForCatalog -> stringResource(R.string.home_waiting_catalog_subtitle)
+                selectedCategory != null -> stringResource(R.string.home_empty_category_subtitle, selectedCategory)
+                filtered -> stringResource(R.string.home_empty_filter_subtitle)
+                else -> stringResource(R.string.home_empty_source_subtitle)
             },
             style = MaterialTheme.typography.bodyMedium,
             color = TextSecondary
         )
+        if (waitingForCatalog) return@Column
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (selectedCategory != null) {
                 Button(
