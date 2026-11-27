@@ -23,7 +23,8 @@ data class MediaVariant(
     val audioLabel: String,
     val isDubbed: Boolean,
     val streamUrl: String,
-    val formatTag: String = "MP4"
+    val formatTag: String = "MP4",
+    val httpHeaders: Map<String, String> = emptyMap()
 ) {
     val displayLabel: String
         get() = "${quality.shortLabel} • $audioLabel"
@@ -39,7 +40,8 @@ data class Episode(
     val streamUrl: String,
     val progressMs: Long = 0L,
     val totalDurationMs: Long = durationMinutes * 60_000L,
-    val stillUrl: String? = null
+    val stillUrl: String? = null,
+    val httpHeaders: Map<String, String> = emptyMap()
 ) {
     val progressFraction: Float
         get() = if (totalDurationMs > 0L) {
@@ -223,7 +225,9 @@ data class PlaybackRequest(
     val startPositionMs: Long = 0L,
     val variantId: String? = null,
     val episodeId: String? = null,
-    val fallbackStreamUrls: List<String> = emptyList()
+    val fallbackStreamUrls: List<String> = emptyList(),
+    val httpHeaders: Map<String, String> = emptyMap(),
+    val fallbackStreamHeaders: Map<String, Map<String, String>> = emptyMap()
 )
 
 enum class MobileCatalogFilter {
@@ -254,7 +258,8 @@ data class IptvSource(
     val lastSyncItemCount: Int = 0,
     val lastSyncStatus: String = "",
     val autoSyncEnabled: Boolean = true,
-    val syncIntervalHours: Int = 6
+    val syncIntervalHours: Int = 6,
+    val hasCredentialDecryptionError: Boolean = false
 )
 
 data class UserProfile(

@@ -320,9 +320,11 @@ fun SourcesScreen(
                             ) {
                                 Button(
                                     onClick = {
-                                        val cleanEpg = epgUrl.trim().takeIf { CredentialRedactor.isValidHttpUrl(it) }.orEmpty()
+                                        val epgEndpoint = CredentialRedactor.parseStreamEndpoint(epgUrl)
+                                        val cleanEpg = epgUrl.trim().takeIf { CredentialRedactor.isValidHttpUrl(epgEndpoint.url) }.orEmpty()
                                         if (formMode == AddSourceFormMode.M3U) {
-                                            val hasValidUrl = CredentialRedactor.isValidHttpUrl(url)
+                                            val urlEndpoint = CredentialRedactor.parseStreamEndpoint(url)
+                                            val hasValidUrl = CredentialRedactor.isValidHttpUrl(urlEndpoint.url)
                                             val hasInline = inlineM3u.contains("#EXTINF", ignoreCase = true)
                                             if (name.isBlank() || (!hasValidUrl && !hasInline)) {
                                                 validationError = m3uErrorText
@@ -331,10 +333,16 @@ fun SourcesScreen(
                                                 resetForm()
                                             }
                                         } else {
-                                            if (name.isBlank() || !CredentialRedactor.isValidHttpUrl(url) || username.isBlank() || password.isBlank()) {
+                                            val normalizedServer = CredentialRedactor.normalizeServerBaseUrl(url)
+                                            val embeddedCreds = CredentialRedactor.extractUserInfo(url)
+                                            val effectiveUser = username.trim().ifBlank { embeddedCreds?.first.orEmpty() }
+                                            val effectivePass = password.ifBlank { embeddedCreds?.second.orEmpty() }
+                                            if (name.isBlank() || !CredentialRedactor.isValidHttpUrl(normalizedServer) ||
+                                                effectiveUser.isBlank() || effectivePass.isBlank()
+                                            ) {
                                                 validationError = xtreamErrorText
                                             } else {
-                                                onAddXtream(name, url, username, password, cleanEpg)
+                                                onAddXtream(name, url, effectiveUser, effectivePass, cleanEpg)
                                                 resetForm()
                                             }
                                         }

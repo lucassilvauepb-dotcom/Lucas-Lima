@@ -1154,6 +1154,9 @@ class CineLumeViewModel(
                         primaryUrl = variant.streamUrl,
                         alternateUrls = item.variants.map { it.streamUrl }
                     )
+                    val fallbackHeaders = item.variants
+                        .filter { it.streamUrl in fallbacks && it.httpHeaders.isNotEmpty() }
+                        .associate { it.streamUrl to it.httpHeaders }
                     PlaybackRequest(
                         mediaItemId = item.id,
                         title = item.cinemaTitle,
@@ -1162,7 +1165,9 @@ class CineLumeViewModel(
                         mediaType = MediaType.MOVIE,
                         startPositionMs = item.resolveResumePositionMs(),
                         variantId = variant.id,
-                        fallbackStreamUrls = fallbacks
+                        fallbackStreamUrls = fallbacks,
+                        httpHeaders = variant.httpHeaders,
+                        fallbackStreamHeaders = fallbackHeaders
                     )
                 }
                 MediaType.SERIES -> {
@@ -1179,7 +1184,8 @@ class CineLumeViewModel(
                         mediaType = MediaType.SERIES,
                         startPositionMs = item.resolveResumePositionMs(episode.id),
                         episodeId = episode.id,
-                        fallbackStreamUrls = fallbacks
+                        fallbackStreamUrls = fallbacks,
+                        httpHeaders = episode.httpHeaders
                     )
                 }
                 MediaType.LIVE_CHANNEL -> {
@@ -1189,6 +1195,9 @@ class CineLumeViewModel(
                         primaryUrl = variant.streamUrl,
                         alternateUrls = item.variants.map { it.streamUrl }
                     )
+                    val fallbackHeaders = item.variants
+                        .filter { it.streamUrl in fallbacks && it.httpHeaders.isNotEmpty() }
+                        .associate { it.streamUrl to it.httpHeaders }
                     PlaybackRequest(
                         mediaItemId = item.id,
                         title = "$channelPrefix${item.title}",
@@ -1197,7 +1206,9 @@ class CineLumeViewModel(
                         mediaType = MediaType.LIVE_CHANNEL,
                         startPositionMs = 0L,
                         variantId = variant.id,
-                        fallbackStreamUrls = fallbacks
+                        fallbackStreamUrls = fallbacks,
+                        httpHeaders = variant.httpHeaders,
+                        fallbackStreamHeaders = fallbackHeaders
                     )
                 }
             }

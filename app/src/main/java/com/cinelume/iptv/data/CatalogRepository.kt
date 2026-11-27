@@ -371,13 +371,16 @@ class RoomCatalogRepository(
         password: String,
         epgUrl: String
     ): IptvSource = withContext(Dispatchers.IO) {
+        val extractedCreds = CredentialRedactor.extractUserInfo(serverUrl)
+        val cleanUser = username.trim().ifBlank { extractedCreds?.first.orEmpty() }
+        val cleanPass = password.ifBlank { extractedCreds?.second.orEmpty() }
         val source = IptvSource(
             id = "src_xt_${UUID.randomUUID().toString().take(8)}",
             name = name.trim(),
             type = SourceType.XTREAM,
             serverUrl = CredentialRedactor.normalizeServerBaseUrl(serverUrl),
-            username = username.trim(),
-            password = password,
+            username = cleanUser,
+            password = cleanPass,
             epgUrl = epgUrl.trim(),
             lastSyncStatus = "Aguardando sincronização"
         )
@@ -485,6 +488,10 @@ class RoomCatalogRepository(
                     }
                     val now = System.currentTimeMillis()
                     if (replaced) {
+                        if (source.type == SourceType.XTREAM && sourceEntity.serverUrl != source.serverUrl) {
+                            // Persist normalized serverUrl if legacy entry stored /player_api.php or /get.php
+                            dao.upsertSource(source.toEntity())
+                        }
                         val moviesCount = mergedItems.count { it.mediaType == MediaType.MOVIE }
                         val seriesCount = mergedItems.count { it.mediaType == MediaType.SERIES }
                         val liveCount = mergedItems.count { it.mediaType == MediaType.LIVE_CHANNEL }

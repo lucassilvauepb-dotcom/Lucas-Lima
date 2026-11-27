@@ -22,6 +22,8 @@ object CredentialVault {
     private const val GCM_TAG_BITS = 128
     private const val IV_SIZE_BYTES = 12
 
+    fun isEncrypted(storedValue: String): Boolean = storedValue.startsWith(PREFIX_ENCRYPTED)
+
     fun encrypt(plainText: String): String {
         if (plainText.isEmpty() || plainText.startsWith(PREFIX_ENCRYPTED)) return plainText
         return runCatching {
@@ -37,20 +39,26 @@ object CredentialVault {
         }.getOrDefault(plainText)
     }
 
-    fun decrypt(storedValue: String): String {
+    /**
+     * Decrypts a stored credential, returning null if an encrypted value could not be decrypted
+     * so callers can distinguish keystore errors from legitimately empty values.
+     */
+    fun decryptOrNull(storedValue: String): String? {
         if (storedValue.isEmpty() || !storedValue.startsWith(PREFIX_ENCRYPTED)) return storedValue
         return runCatching {
-            val secretKey = getOrCreateKey() ?: return@runCatching ""
+            val secretKey = getOrCreateKey() ?: return@runCatching null
             val encoded = storedValue.removePrefix(PREFIX_ENCRYPTED)
             val combined = Base64.decode(encoded, Base64.NO_WRAP)
-            if (combined.size <= IV_SIZE_BYTES) return@runCatching ""
+            if (combined.size <= IV_SIZE_BYTES) return@runCatching null
             val iv = combined.copyOfRange(0, IV_SIZE_BYTES)
             val cipherBytes = combined.copyOfRange(IV_SIZE_BYTES, combined.size)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
             String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
-        }.getOrDefault("")
+        }.getOrNull()
     }
+
+    fun decrypt(storedValue: String): String = decryptOrNull(storedValue).orEmpty()
 
     private fun getOrCreateKey(): SecretKey? {
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }

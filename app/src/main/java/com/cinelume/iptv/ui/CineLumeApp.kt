@@ -194,6 +194,7 @@ fun CineLumeApp(
                                         viewModel.openDetails(item.id, sectionId, index)
                                     },
                                     onPlayItem = { item, sectionId, index ->
+                                        heroPreviewCoordinator.deactivateAndRelease()
                                         viewModel.playMedia(
                                             item = item,
                                             sourceSectionId = sectionId,
@@ -223,6 +224,7 @@ fun CineLumeApp(
                                         viewModel.openDetails(item.id, sectionId, index)
                                     },
                                     onPlayItem = { item, sectionId, index ->
+                                        heroPreviewCoordinator.deactivateAndRelease()
                                         viewModel.playMedia(
                                             item = item,
                                             sourceSectionId = sectionId,
@@ -386,6 +388,7 @@ fun CineLumeApp(
                                 epgRows = uiState.epgRows,
                                 isTv = isTv,
                                 onWatchChannel = { channel ->
+                                    heroPreviewCoordinator.deactivateAndRelease()
                                     viewModel.playMedia(channel)
                                 },
                                 onBack = { viewModel.navigateBack() }

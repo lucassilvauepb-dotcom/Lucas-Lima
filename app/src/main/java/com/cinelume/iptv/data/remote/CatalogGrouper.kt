@@ -25,7 +25,8 @@ data class RawCatalogEntry(
     val synopsis: String? = null,
     val rating: String? = null,
     val addedTimestampMs: Long = 0L,
-    val languageHint: String? = null
+    val languageHint: String? = null,
+    val httpHeaders: Map<String, String> = emptyMap()
 )
 
 data class RawSeriesHeader(
@@ -116,7 +117,8 @@ object CatalogGrouper {
                                 audioLabel = "Ao Vivo • $formatTag",
                                 isDubbed = true,
                                 streamUrl = entry.streamUrl,
-                                formatTag = formatTag
+                                formatTag = formatTag,
+                                httpHeaders = entry.httpHeaders
                             )
                         ),
                         channelNumber = chNum,
@@ -168,7 +170,8 @@ object CatalogGrouper {
                     audioLabel = audioProfile.label,
                     isDubbed = audioProfile.isDubbed,
                     streamUrl = entry.streamUrl,
-                    formatTag = detectFormatTag(entry.streamUrl, defaultTag = "MP4")
+                    formatTag = detectFormatTag(entry.streamUrl, defaultTag = "MP4"),
+                    httpHeaders = entry.httpHeaders
                 )
             }
                 .sortedWith(compareBy<MediaVariant> { qualityRank(it.quality) }.thenBy { if (it.isDubbed) 0 else 1 })
@@ -232,7 +235,8 @@ object CatalogGrouper {
                                 synopsis = entry.synopsis?.takeIf { it.isNotBlank() }
                                     ?: "Temporada $seasonNumber, Episódio $epNum de $cleanTitle.",
                                 durationMinutes = 45,
-                                streamUrl = entry.streamUrl
+                                streamUrl = entry.streamUrl,
+                                httpHeaders = entry.httpHeaders
                             )
                         }
                     Season(
@@ -439,7 +443,7 @@ object CatalogGrouper {
     }
 
     private fun detectFormatTag(url: String, defaultTag: String = "MP4"): String {
-        val cleanPath = url.substringBefore('?').lowercase(Locale.ROOT)
+        val cleanPath = url.substringBefore('|').substringBefore('?').lowercase(Locale.ROOT)
         return when {
             cleanPath.endsWith(".m3u8") || cleanPath.contains("/hls") -> "HLS"
             cleanPath.endsWith(".mpd") -> "DASH"

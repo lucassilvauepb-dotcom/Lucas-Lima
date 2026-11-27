@@ -163,21 +163,32 @@ fun UserProfile.toEntity(): ProfileEntity = ProfileEntity(
     isKids = isKids
 )
 
-fun SourceEntity.toDomain(): IptvSource = IptvSource(
-    id = id,
-    name = name,
-    type = SourceType.entries.find { it.name == type } ?: SourceType.M3U,
-    serverUrl = serverUrl,
-    username = username,
-    password = CredentialVault.decrypt(password),
-    inlineM3u = inlineM3u,
-    epgUrl = epgUrl,
-    lastSyncMs = lastSyncMs,
-    lastSyncItemCount = lastSyncItemCount,
-    lastSyncStatus = lastSyncStatus,
-    autoSyncEnabled = autoSyncEnabled,
-    syncIntervalHours = syncIntervalHours
-)
+fun SourceEntity.toDomain(): IptvSource {
+    val isEncryptedPass = CredentialVault.isEncrypted(password)
+    val decryptedPass = if (isEncryptedPass) CredentialVault.decryptOrNull(password) else password
+    val normalizedUrl = if (type == SourceType.XTREAM.name) {
+        com.cinelume.iptv.data.remote.CredentialRedactor.normalizeServerBaseUrl(serverUrl)
+            .ifBlank { serverUrl }
+    } else {
+        serverUrl
+    }
+    return IptvSource(
+        id = id,
+        name = name,
+        type = SourceType.entries.find { it.name == type } ?: SourceType.M3U,
+        serverUrl = normalizedUrl,
+        username = username,
+        password = decryptedPass.orEmpty(),
+        inlineM3u = inlineM3u,
+        epgUrl = epgUrl,
+        lastSyncMs = lastSyncMs,
+        lastSyncItemCount = lastSyncItemCount,
+        lastSyncStatus = lastSyncStatus,
+        autoSyncEnabled = autoSyncEnabled,
+        syncIntervalHours = syncIntervalHours,
+        hasCredentialDecryptionError = isEncryptedPass && decryptedPass == null
+    )
+}
 
 fun IptvSource.toEntity(): SourceEntity = SourceEntity(
     id = id,
@@ -329,6 +340,53 @@ fun CachedMediaEntity.toDomain(
     )
 }
 
+private fun repairLegacyCachedStreamUrl(rawUrl: String): String {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return trimmed
+    // Repair legacy Xtream URLs where container_extension=null produced "$id.null"
+    val pipeIdx = trimmed.indexOf('|')
+    val urlOnly = if (pipeIdx >= 0) trimmed.substring(0, pipeIdx) else trimmed
+    val suffix = if (pipeIdx >= 0) trimmed.substring(pipeIdx) else ""
+    val queryIdx = urlOnly.indexOf('?')
+    val basePath = if (queryIdx >= 0) urlOnly.substring(0, queryIdx) else urlOnly
+    val query = if (queryIdx >= 0) urlOnly.substring(queryIdx) else ""
+    val fixedPath = if (basePath.endsWith(".null", ignoreCase = true) &&
+        (basePath.contains("/movie/") || basePath.contains("/series/"))
+    ) {
+        basePath.dropLast(5) + ".mp4"
+    } else if (basePath.endsWith(".null", ignoreCase = true) && basePath.contains("/live/")) {
+        basePath.dropLast(5) + ".m3u8"
+    } else {
+        basePath
+    }
+    return fixedPath + query + suffix
+}
+
+private fun encodeHeadersJson(headers: Map<String, String>): JSONObject? {
+    if (headers.isEmpty()) return null
+    return JSONObject().apply {
+        headers.forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank()) {
+                put(k, v)
+            }
+        }
+    }
+}
+
+private fun decodeHeadersJson(obj: JSONObject?): Map<String, String> {
+    if (obj == null) return emptyMap()
+    val result = linkedMapOf<String, String>()
+    val keys = obj.keys()
+    while (keys.hasNext()) {
+        val key = keys.next()
+        val value = obj.optString(key, "").trim()
+        if (key.isNotBlank() && value.isNotEmpty() && !value.equals("null", ignoreCase = true)) {
+            result[key] = value
+        }
+    }
+    return result
+}
+
 private fun encodeVariants(variants: List<MediaVariant>): String {
     val array = JSONArray()
     variants.forEach { v ->
@@ -340,6 +398,7 @@ private fun encodeVariants(variants: List<MediaVariant>): String {
                 put("isDubbed", v.isDubbed)
                 put("streamUrl", v.streamUrl)
                 put("formatTag", v.formatTag)
+                encodeHeadersJson(v.httpHeaders)?.let { put("httpHeaders", it) }
             }
         )
     }
@@ -350,13 +409,21 @@ private fun decodeVariants(json: String): List<MediaVariant> = runCatching {
     val arr = JSONArray(json)
     List(arr.length()) { idx ->
         val obj = arr.getJSONObject(idx)
+        val rawUrl = repairLegacyCachedStreamUrl(obj.optString("streamUrl"))
+        val endpoint = com.cinelume.iptv.data.remote.CredentialRedactor.parseStreamEndpoint(rawUrl)
+        val storedHeaders = decodeHeadersJson(obj.optJSONObject("httpHeaders"))
+        val mergedHeaders = com.cinelume.iptv.data.remote.CredentialRedactor.mergeHeaders(
+            base = endpoint.headers,
+            override = storedHeaders
+        )
         MediaVariant(
             id = obj.optString("id"),
             quality = VideoQuality.entries.find { it.name == obj.optString("quality") } ?: VideoQuality.HD,
             audioLabel = obj.optString("audioLabel", "Dublado"),
             isDubbed = obj.optBoolean("isDubbed", true),
-            streamUrl = obj.optString("streamUrl"),
-            formatTag = obj.optString("formatTag", "MP4")
+            streamUrl = endpoint.url,
+            formatTag = obj.optString("formatTag", "MP4"),
+            httpHeaders = mergedHeaders
         )
     }
 }.getOrDefault(emptyList())
@@ -376,6 +443,7 @@ internal fun encodeSeasons(seasons: List<Season>): String {
                     put("durationMinutes", ep.durationMinutes)
                     put("streamUrl", ep.streamUrl)
                     put("totalDurationMs", ep.totalDurationMs)
+                    encodeHeadersJson(ep.httpHeaders)?.let { put("httpHeaders", it) }
                 }
             )
         }
@@ -398,6 +466,13 @@ internal fun decodeSeasons(json: String): List<Season> = runCatching {
         val episodes = List(epsArr.length()) { eIdx ->
             val eObj = epsArr.getJSONObject(eIdx)
             val durationMin = eObj.optInt("durationMinutes", 45)
+            val rawUrl = repairLegacyCachedStreamUrl(eObj.optString("streamUrl"))
+            val endpoint = com.cinelume.iptv.data.remote.CredentialRedactor.parseStreamEndpoint(rawUrl)
+            val storedHeaders = decodeHeadersJson(eObj.optJSONObject("httpHeaders"))
+            val mergedHeaders = com.cinelume.iptv.data.remote.CredentialRedactor.mergeHeaders(
+                base = endpoint.headers,
+                override = storedHeaders
+            )
             Episode(
                 id = eObj.optString("id"),
                 seasonNumber = eObj.optInt("seasonNumber", 1),
@@ -405,8 +480,9 @@ internal fun decodeSeasons(json: String): List<Season> = runCatching {
                 title = eObj.optString("title"),
                 synopsis = eObj.optString("synopsis"),
                 durationMinutes = durationMin,
-                streamUrl = eObj.optString("streamUrl"),
-                totalDurationMs = eObj.optLong("totalDurationMs", durationMin * 60_000L)
+                streamUrl = endpoint.url,
+                totalDurationMs = eObj.optLong("totalDurationMs", durationMin * 60_000L),
+                httpHeaders = mergedHeaders
             )
         }
         Season(

@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -27,7 +28,6 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
-import java.net.URLEncoder
 import java.net.UnknownHostException
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -40,11 +40,25 @@ data class RemoteSyncPayload(
     val discoveredEpgUrl: String? = null
 )
 
+data class NetworkTextResponse(
+    val body: String,
+    val finalUrl: String
+)
+
 interface IptvNetworkGateway {
     suspend fun fetchText(url: String, maxBytes: Long = 24L * 1024L * 1024L): String
+
+    suspend fun fetchWithMetadata(
+        url: String,
+        maxBytes: Long = 24L * 1024L * 1024L,
+        headers: Map<String, String> = emptyMap()
+    ): NetworkTextResponse = NetworkTextResponse(
+        body = fetchText(url, maxBytes),
+        finalUrl = url
+    )
 }
 
-private class NonRetryableHttpException(val code: Int, message: String) : IOException(message)
+internal class NonRetryableHttpException(val code: Int, message: String) : IOException(message)
 
 class OkHttpIptvNetworkGateway : IptvNetworkGateway {
 
@@ -55,17 +69,28 @@ class OkHttpIptvNetworkGateway : IptvNetworkGateway {
         .writeTimeout(15, TimeUnit.SECONDS)
         .callTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 
-    override suspend fun fetchText(url: String, maxBytes: Long): String = withContext(Dispatchers.IO) {
-        if (!CredentialRedactor.isValidHttpUrl(url)) {
+    override suspend fun fetchText(url: String, maxBytes: Long): String =
+        fetchWithMetadata(url, maxBytes).body
+
+    override suspend fun fetchWithMetadata(
+        url: String,
+        maxBytes: Long,
+        headers: Map<String, String>
+    ): NetworkTextResponse = withContext(Dispatchers.IO) {
+        val endpoint = CredentialRedactor.parseStreamEndpoint(url)
+        val cleanUrl = endpoint.url
+        if (!CredentialRedactor.isValidHttpUrl(cleanUrl)) {
             throw IOException("URL inválida (permitido apenas HTTP ou HTTPS).")
         }
+        val mergedHeaders = CredentialRedactor.mergeHeaders(endpoint.headers, headers)
         var lastError: Throwable? = null
         val maxAttempts = 2
         for (attempt in 1..maxAttempts) {
             try {
-                return@withContext executeOnce(url, maxBytes)
+                return@withContext executeOnce(cleanUrl, maxBytes, mergedHeaders)
             } catch (e: NonRetryableHttpException) {
                 throw e
             } catch (e: IOException) {
@@ -83,14 +108,25 @@ class OkHttpIptvNetworkGateway : IptvNetworkGateway {
         throw translateNetworkError(lastError as? IOException ?: IOException("Falha de rede."))
     }
 
-    private suspend fun executeOnce(url: String, maxBytes: Long): String = suspendCancellableCoroutine { cont ->
-        val request = Request.Builder()
+    private suspend fun executeOnce(
+        url: String,
+        maxBytes: Long,
+        headers: Map<String, String>
+    ): NetworkTextResponse = suspendCancellableCoroutine { cont ->
+        val reqBuilder = Request.Builder()
             .url(url)
-            .header("User-Agent", "CineLumeIPTV/1.0 (Android)")
+            .header("User-Agent", headers["User-Agent"] ?: DEFAULT_IPTV_USER_AGENT)
+            .header("Accept", headers["Accept"] ?: "*/*")
             .get()
-            .build()
+        headers.forEach { (name, value) ->
+            if (!name.equals("User-Agent", ignoreCase = true) &&
+                !name.equals("Accept", ignoreCase = true)
+            ) {
+                reqBuilder.header(name, value)
+            }
+        }
 
-        val call = client.newCall(request)
+        val call = client.newCall(reqBuilder.build())
         cont.invokeOnCancellation { call.cancel() }
 
         call.enqueue(object : Callback {
@@ -104,8 +140,10 @@ class OkHttpIptvNetworkGateway : IptvNetworkGateway {
                 response.use { res ->
                     if (!res.isSuccessful) {
                         val message = when (res.code) {
-                            401, 403 -> "Acesso negado pelo servidor (HTTP ${res.code})."
-                            404 -> "Lista ou endpoint não encontrado (HTTP 404)."
+                            401 -> "Autenticação recusada pelo servidor (HTTP 401). Verifique usuário e senha."
+                            403 -> "Acesso recusado pelo servidor (HTTP 403)."
+                            404, 410 -> "Lista ou endpoint não encontrado (HTTP ${res.code})."
+                            429 -> "Muitas solicitações ao servidor (HTTP 429). Tente novamente em instantes."
                             in 500..599 -> "Servidor temporariamente indisponível (HTTP ${res.code})."
                             else -> "Servidor respondeu com HTTP ${res.code}."
                         }
@@ -126,7 +164,15 @@ class OkHttpIptvNetworkGateway : IptvNetworkGateway {
                         val source = body.source()
                         source.request(maxBytes + 1)
                         val bytes = source.buffer.readByteArray(minOf(source.buffer.size, maxBytes))
-                        if (cont.isActive) cont.resume(bytes.toString(Charsets.UTF_8))
+                        val finalUrl = res.request.url.toString()
+                        if (cont.isActive) {
+                            cont.resume(
+                                NetworkTextResponse(
+                                    body = bytes.toString(Charsets.UTF_8),
+                                    finalUrl = finalUrl
+                                )
+                            )
+                        }
                     } catch (e: IOException) {
                         if (cont.isActive) cont.resumeWithException(e)
                     }
@@ -141,12 +187,17 @@ class OkHttpIptvNetworkGateway : IptvNetworkGateway {
         is ConnectException -> IOException("Não foi possível conectar ao servidor IPTV.")
         else -> e
     }
+
+    companion object {
+        const val DEFAULT_IPTV_USER_AGENT = "CineLumeIPTV/1.0 (Android)"
+    }
 }
 
 /**
  * Fetches and parses M3U/M3U8 playlists, full Xtream Codes Player API endpoints
  * (categories, live, VOD, series + on-demand series info), and XMLTV EPG guides.
- * Never logs raw URLs, usernames, or passwords.
+ * Uses RFC 3986 path-segment encoding for stream credentials, strips JSON literal "null"
+ * extensions, honors redirect target bases, and never logs raw URLs, usernames, or passwords.
  */
 class RemoteCatalogFetcher(
     private val networkGateway: IptvNetworkGateway = OkHttpIptvNetworkGateway()
@@ -183,19 +234,27 @@ class RemoteCatalogFetcher(
         if (source.type != SourceType.XTREAM) {
             return@runCatching emptyList()
         }
+        if (source.hasCredentialDecryptionError) {
+            throw IOException("Credencial salva indisponível no aparelho. Edite ou adicione a fonte novamente.")
+        }
         val base = CredentialRedactor.normalizeServerBaseUrl(source.serverUrl)
         if (!CredentialRedactor.isValidHttpUrl(base)) {
             throw IOException("Servidor Xtream inválido.")
         }
-        val encUser = URLEncoder.encode(source.username, "UTF-8")
-        val encPass = URLEncoder.encode(source.password, "UTF-8")
-        val apiBase = "$base/player_api.php?username=$encUser&password=$encPass"
-        val infoText = networkGateway.fetchText("$apiBase&action=get_series_info&series_id=${URLEncoder.encode(seriesId, "UTF-8")}")
+        val infoUrl = buildXtreamApiUrl(
+            baseUrl = base,
+            username = source.username,
+            password = source.password,
+            action = "get_series_info",
+            extraParams = mapOf("series_id" to seriesId)
+        )
+        val infoResp = networkGateway.fetchWithMetadata(infoUrl)
+        val resolvedBase = resolveRedirectBase(infoResp.finalUrl, fallbackBase = base)
         parseXtreamSeriesInfoSeasons(
-            infoText = infoText,
-            base = base,
-            encUser = encUser,
-            encPass = encPass,
+            infoText = infoResp.body,
+            base = resolvedBase,
+            username = source.username,
+            password = source.password,
             seriesId = seriesId,
             seriesTitle = seriesTitle,
             fallbackSynopsis = fallbackSynopsis
@@ -215,7 +274,8 @@ class RemoteCatalogFetcher(
         val m3uText = if (source.inlineM3u.isNotBlank()) {
             source.inlineM3u
         } else {
-            networkGateway.fetchText(source.serverUrl)
+            val endpoint = CredentialRedactor.parseStreamEndpoint(source.serverUrl)
+            networkGateway.fetchWithMetadata(endpoint.url, headers = endpoint.headers).body
         }
 
         val parsed = M3uParser.parse(source.id, m3uText)
@@ -223,11 +283,20 @@ class RemoteCatalogFetcher(
             throw IOException("A lista M3U retornou vazia ou sem streams válidos.")
         }
 
-        val epgUrl = source.epgUrl.takeIf { CredentialRedactor.isValidHttpUrl(it) }
-            ?: parsed.discoveredEpgUrl
+        val epgEndpoint = source.epgUrl
+            .takeIf { it.isNotBlank() }
+            ?.let { CredentialRedactor.parseStreamEndpoint(it) }
+            ?.takeIf { CredentialRedactor.isValidHttpUrl(it.url) }
+        val epgUrl = epgEndpoint?.url ?: parsed.discoveredEpgUrl
         val epgPrograms = if (!epgUrl.isNullOrBlank()) {
             runCatching {
-                XmltvParser.parse(networkGateway.fetchText(epgUrl, maxBytes = 20L * 1024L * 1024L))
+                XmltvParser.parse(
+                    networkGateway.fetchWithMetadata(
+                        url = epgUrl,
+                        maxBytes = 20L * 1024L * 1024L,
+                        headers = epgEndpoint?.headers.orEmpty()
+                    ).body
+                )
             }.getOrDefault(emptyList())
         } else {
             emptyList()
@@ -241,40 +310,58 @@ class RemoteCatalogFetcher(
     }
 
     private suspend fun fetchXtreamSource(source: IptvSource): RemoteSyncPayload = coroutineScope {
-        val base = CredentialRedactor.normalizeServerBaseUrl(source.serverUrl)
-        if (!CredentialRedactor.isValidHttpUrl(base)) {
+        if (source.hasCredentialDecryptionError) {
+            throw IOException("Credencial protegida indisponível neste dispositivo. Reinsira usuário e senha em Fontes.")
+        }
+        val inputBase = CredentialRedactor.normalizeServerBaseUrl(source.serverUrl)
+        if (!CredentialRedactor.isValidHttpUrl(inputBase)) {
             throw IOException("Servidor Xtream inválido.")
         }
-        val encUser = URLEncoder.encode(source.username, "UTF-8")
-        val encPass = URLEncoder.encode(source.password, "UTF-8")
-        val apiBase = "$base/player_api.php?username=$encUser&password=$encPass"
+        val fallbackCreds = CredentialRedactor.extractUserInfo(source.serverUrl)
+        val username = source.username.ifBlank { fallbackCreds?.first.orEmpty() }
+        val password = source.password.ifBlank { fallbackCreds?.second.orEmpty() }
 
-        // 1. Authenticate & validate account status
-        val authJson = JSONObject(networkGateway.fetchText(apiBase))
+        val authUrl = buildXtreamApiUrl(
+            baseUrl = inputBase,
+            username = username,
+            password = password
+        )
+
+        // 1. Authenticate, validate account status, and track HTTP/HTTPS redirect target
+        val authResponse = networkGateway.fetchWithMetadata(authUrl)
+        val streamBase = resolveRedirectBase(authResponse.finalUrl, fallbackBase = inputBase)
+
+        val authJson = JSONObject(authResponse.body)
         val userInfo = authJson.optJSONObject("user_info")
         val authFlag = userInfo?.optInt("auth", 0) ?: 0
         if (authFlag != 1) {
             throw IOException("Credenciais Xtream recusadas pelo servidor.")
         }
-        val status = userInfo?.optString("status").orEmpty().trim()
+        val status = userInfo?.optCleanString("status").orEmpty()
         if (status.isNotEmpty() && !status.equals("Active", ignoreCase = true)) {
             throw IOException("Conta Xtream com status \"$status\".")
         }
         val liveExt = resolvePreferredLiveFormat(userInfo?.optJSONArray("allowed_output_formats"))
 
-        // 2. Fetch categories & stream indexes concurrently
-        val liveCategoriesDeferred = async { fetchCategoryMap("$apiBase&action=get_live_categories") }
-        val vodCategoriesDeferred = async { fetchCategoryMap("$apiBase&action=get_vod_categories") }
-        val seriesCategoriesDeferred = async { fetchCategoryMap("$apiBase&action=get_series_categories") }
+        // 2. Fetch categories & stream indexes concurrently against the resolved base
+        val liveCategoriesDeferred = async {
+            fetchCategoryMap(buildXtreamApiUrl(streamBase, username, password, "get_live_categories"))
+        }
+        val vodCategoriesDeferred = async {
+            fetchCategoryMap(buildXtreamApiUrl(streamBase, username, password, "get_vod_categories"))
+        }
+        val seriesCategoriesDeferred = async {
+            fetchCategoryMap(buildXtreamApiUrl(streamBase, username, password, "get_series_categories"))
+        }
 
         val liveStreamsDeferred = async {
-            runCatching { JSONArray(networkGateway.fetchText("$apiBase&action=get_live_streams")) }.getOrNull()
+            fetchStreamIndexArray(buildXtreamApiUrl(streamBase, username, password, "get_live_streams"))
         }
         val vodStreamsDeferred = async {
-            runCatching { JSONArray(networkGateway.fetchText("$apiBase&action=get_vod_streams")) }.getOrNull()
+            fetchStreamIndexArray(buildXtreamApiUrl(streamBase, username, password, "get_vod_streams"))
         }
         val seriesListDeferred = async {
-            runCatching { JSONArray(networkGateway.fetchText("$apiBase&action=get_series")) }.getOrNull()
+            fetchStreamIndexArray(buildXtreamApiUrl(streamBase, username, password, "get_series"))
         }
 
         val liveCategories = liveCategoriesDeferred.await()
@@ -286,53 +373,77 @@ class RemoteCatalogFetcher(
 
         val rawEntries = mutableListOf<RawCatalogEntry>()
 
-        // 3. Parse Live TV streams (full catalog up to safe 15,000 memory cap)
+        // 3. Parse Live TV streams
         if (liveArray != null) {
             val count = minOf(liveArray.length(), MAX_XTREAM_STREAMS)
             for (i in 0 until count) {
                 val obj = liveArray.optJSONObject(i) ?: continue
-                val streamId = obj.optString("stream_id").takeIf { it.isNotBlank() } ?: continue
-                val name = obj.optString("name").trim().ifBlank { "Canal $streamId" }
-                val categoryId = obj.optString("category_id")
+                val streamId = obj.optCleanString("stream_id").takeIf { it.isNotEmpty() } ?: continue
+                val name = obj.optCleanString("name").ifBlank { "Canal $streamId" }
+                val categoryId = obj.optCleanString("category_id")
                 val categoryName = liveCategories[categoryId] ?: "TV ao Vivo"
-                val epgId = obj.optString("epg_channel_id").takeIf { it.isNotBlank() }
-                val icon = obj.optString("stream_icon").takeIf { CredentialRedactor.isValidHttpUrl(it) }
-                val directSource = obj.optString("direct_source").takeIf { CredentialRedactor.isValidHttpUrl(it) }
+                val epgId = obj.optCleanString("epg_channel_id").takeIf { it.isNotEmpty() }
+                val icon = obj.optCleanString("stream_icon").takeIf { CredentialRedactor.isValidHttpUrl(it) }
+                val directEndpoint = obj.optCleanString("direct_source")
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { CredentialRedactor.parseStreamEndpoint(it) }
+                    ?.takeIf { CredentialRedactor.isValidHttpUrl(it.url) }
                 val chNum = obj.optInt("num", i + 1)
+                val streamUrl = directEndpoint?.url ?: buildXtreamStreamUrl(
+                    baseUrl = streamBase,
+                    streamKind = "live",
+                    username = username,
+                    password = password,
+                    streamId = streamId,
+                    extension = liveExt
+                )
                 rawEntries += RawCatalogEntry(
                     rawTitle = name,
                     groupTitle = categoryName,
-                    streamUrl = directSource ?: "$base/live/$encUser/$encPass/$streamId.$liveExt",
+                    streamUrl = streamUrl,
                     logoUrl = icon,
                     epgChannelId = epgId,
                     channelNumber = chNum,
-                    explicitType = MediaType.LIVE_CHANNEL
+                    explicitType = MediaType.LIVE_CHANNEL,
+                    httpHeaders = directEndpoint?.headers.orEmpty()
                 )
             }
         }
 
-        // 4. Parse VOD Movies (full catalog up to safe 15,000 memory cap)
+        // 4. Parse VOD Movies
         if (vodArray != null) {
             val count = minOf(vodArray.length(), MAX_XTREAM_STREAMS)
             for (i in 0 until count) {
                 val obj = vodArray.optJSONObject(i) ?: continue
-                val streamId = obj.optString("stream_id").takeIf { it.isNotBlank() } ?: continue
-                val name = obj.optString("name").trim().ifBlank { continue }
-                val categoryId = obj.optString("category_id")
+                val streamId = obj.optCleanString("stream_id").takeIf { it.isNotEmpty() } ?: continue
+                val name = obj.optCleanString("name").ifBlank { continue }
+                val categoryId = obj.optCleanString("category_id")
                 val categoryName = vodCategories[categoryId] ?: "Filmes"
-                val ext = obj.optString("container_extension").ifBlank { "mp4" }
-                val icon = obj.optString("stream_icon").takeIf { CredentialRedactor.isValidHttpUrl(it) }
-                val directSource = obj.optString("direct_source").takeIf { CredentialRedactor.isValidHttpUrl(it) }
-                val rating = obj.optString("rating").takeIf { it.isNotBlank() && it != "0" }
-                val addedMs = parseAddedTimestampMs(obj.optString("added"))
+                val ext = sanitizeContainerExtension(obj.optCleanString("container_extension"), defaultExt = "mp4")
+                val icon = obj.optCleanString("stream_icon").takeIf { CredentialRedactor.isValidHttpUrl(it) }
+                val directEndpoint = obj.optCleanString("direct_source")
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { CredentialRedactor.parseStreamEndpoint(it) }
+                    ?.takeIf { CredentialRedactor.isValidHttpUrl(it.url) }
+                val rating = obj.optCleanString("rating").takeIf { it.isNotEmpty() && it != "0" }
+                val addedMs = parseAddedTimestampMs(obj.optCleanString("added"))
+                val streamUrl = directEndpoint?.url ?: buildXtreamStreamUrl(
+                    baseUrl = streamBase,
+                    streamKind = "movie",
+                    username = username,
+                    password = password,
+                    streamId = streamId,
+                    extension = ext
+                )
                 rawEntries += RawCatalogEntry(
                     rawTitle = name,
                     groupTitle = categoryName,
-                    streamUrl = directSource ?: "$base/movie/$encUser/$encPass/$streamId.$ext",
+                    streamUrl = streamUrl,
                     logoUrl = icon,
                     explicitType = MediaType.MOVIE,
                     rating = rating,
-                    addedTimestampMs = addedMs
+                    addedTimestampMs = addedMs,
+                    httpHeaders = directEndpoint?.headers.orEmpty()
                 )
             }
         }
@@ -343,23 +454,23 @@ class RemoteCatalogFetcher(
             val seriesCount = minOf(seriesArray.length(), MAX_XTREAM_SERIES)
             val parsedMetadata = (0 until seriesCount).mapNotNull { i ->
                 val obj = seriesArray.optJSONObject(i) ?: return@mapNotNull null
-                val seriesId = obj.optString("series_id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                val seriesName = obj.optString("name").trim().ifBlank { return@mapNotNull null }
-                val categoryId = obj.optString("category_id")
+                val seriesId = obj.optCleanString("series_id").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                val seriesName = obj.optCleanString("name").ifBlank { return@mapNotNull null }
+                val categoryId = obj.optCleanString("category_id")
                 val categoryName = seriesCategories[categoryId] ?: "Séries"
-                val cover = obj.optString("cover").takeIf { CredentialRedactor.isValidHttpUrl(it) }
+                val cover = obj.optCleanString("cover").takeIf { CredentialRedactor.isValidHttpUrl(it) }
                 val backdrop = extractBackdropUrl(obj)
-                val plot = obj.optString("plot").takeIf { it.isNotBlank() }
-                val genreRaw = obj.optString("genre").takeIf { it.isNotBlank() }
+                val plot = obj.optCleanString("plot").takeIf { it.isNotEmpty() }
+                val genreRaw = obj.optCleanString("genre").takeIf { it.isNotEmpty() }
                 val genres = genreRaw
                     ?.split(',', '/', ';')
                     ?.map { it.trim() }
                     ?.filter { it.isNotBlank() }
                     .orEmpty()
-                val year = CatalogGrouper.extractYear(obj.optString("releaseDate"))
+                val year = CatalogGrouper.extractYear(obj.optCleanString("releaseDate"))
                     ?: CatalogGrouper.extractYear(seriesName)
-                val rating = obj.optString("rating").takeIf { it.isNotBlank() && it != "0" }
-                val addedMs = parseAddedTimestampMs(obj.optString("last_modified"))
+                val rating = obj.optCleanString("rating").takeIf { it.isNotEmpty() && it != "0" }
+                val addedMs = parseAddedTimestampMs(obj.optCleanString("last_modified"))
 
                 RawSeriesHeader(
                     seriesId = seriesId,
@@ -375,21 +486,25 @@ class RemoteCatalogFetcher(
                 )
             }
 
-            // Prefetch episodes for the first batch using bounded concurrency (remaining load on-demand)
             val prefetchLimit = minOf(parsedMetadata.size, PREFETCH_SERIES_INFO_COUNT)
             val semaphore = Semaphore(4)
             val prefetched = parsedMetadata.take(prefetchLimit).map { header ->
                 async {
                     semaphore.withPermit {
                         val seasons = runCatching {
-                            val infoText = networkGateway.fetchText(
-                                "$apiBase&action=get_series_info&series_id=${URLEncoder.encode(header.seriesId, "UTF-8")}"
+                            val infoUrl = buildXtreamApiUrl(
+                                baseUrl = streamBase,
+                                username = username,
+                                password = password,
+                                action = "get_series_info",
+                                extraParams = mapOf("series_id" to header.seriesId)
                             )
+                            val infoText = networkGateway.fetchText(infoUrl)
                             parseXtreamSeriesInfoSeasons(
                                 infoText = infoText,
-                                base = base,
-                                encUser = encUser,
-                                encPass = encPass,
+                                base = streamBase,
+                                username = username,
+                                password = password,
                                 seriesId = header.seriesId,
                                 seriesTitle = header.title,
                                 fallbackSynopsis = header.synopsis
@@ -416,17 +531,37 @@ class RemoteCatalogFetcher(
         }
 
         // 6. Fetch XMLTV EPG (custom URL or Xtream built-in xmltv.php)
-        val epgUrl = source.epgUrl.takeIf { CredentialRedactor.isValidHttpUrl(it) }
-            ?: "$base/xmltv.php?username=$encUser&password=$encPass"
+        val customEpgEndpoint = source.epgUrl
+            .takeIf { it.isNotBlank() }
+            ?.let { CredentialRedactor.parseStreamEndpoint(it) }
+            ?.takeIf { CredentialRedactor.isValidHttpUrl(it.url) }
+        val epgUrl = customEpgEndpoint?.url ?: buildXtreamXmltvUrl(streamBase, username, password)
         val epgPrograms = runCatching {
-            XmltvParser.parse(networkGateway.fetchText(epgUrl, maxBytes = 20L * 1024L * 1024L))
+            XmltvParser.parse(
+                networkGateway.fetchWithMetadata(
+                    url = epgUrl,
+                    maxBytes = 20L * 1024L * 1024L,
+                    headers = customEpgEndpoint?.headers.orEmpty()
+                ).body
+            )
         }.getOrDefault(emptyList())
 
         RemoteSyncPayload(
             items = groupedItems,
             epgPrograms = epgPrograms,
-            discoveredEpgUrl = source.epgUrl.ifBlank { null }
+            discoveredEpgUrl = customEpgEndpoint?.url
         )
+    }
+
+    private suspend fun fetchStreamIndexArray(url: String): JSONArray? {
+        return try {
+            JSONArray(networkGateway.fetchText(url))
+        } catch (e: NonRetryableHttpException) {
+            if (e.code == 401 || e.code == 403) throw e
+            null
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private suspend fun fetchCategoryMap(url: String): Map<String, String> = runCatching {
@@ -435,8 +570,8 @@ class RemoteCatalogFetcher(
         buildMap {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                val id = obj.optString("category_id").trim()
-                val name = obj.optString("category_name").trim()
+                val id = obj.optCleanString("category_id")
+                val name = obj.optCleanString("category_name")
                 if (id.isNotEmpty() && name.isNotEmpty()) {
                     put(id, name)
                 }
@@ -447,12 +582,17 @@ class RemoteCatalogFetcher(
     private fun resolvePreferredLiveFormat(allowedFormats: JSONArray?): String {
         if (allowedFormats == null || allowedFormats.length() == 0) return "m3u8"
         val list = List(allowedFormats.length()) { idx ->
-            allowedFormats.optString(idx).lowercase(Locale.ROOT).trim()
-        }.filter { it.isNotEmpty() }
+            val raw = allowedFormats.optString(idx, "").trim().lowercase(Locale.ROOT)
+            when {
+                raw == "null" || raw.isEmpty() -> ""
+                raw == "mpegts" || raw == "mpeg-ts" -> "ts"
+                else -> raw
+            }
+        }.filter { it == "m3u8" || it == "ts" }
         return when {
             "m3u8" in list -> "m3u8"
             "ts" in list -> "ts"
-            else -> list.firstOrNull() ?: "m3u8"
+            else -> "m3u8"
         }
     }
 
@@ -460,11 +600,15 @@ class RemoteCatalogFetcher(
         val arr = obj.optJSONArray("backdrop_path")
         if (arr != null) {
             for (i in 0 until arr.length()) {
-                val candidate = arr.optString(i)
-                if (CredentialRedactor.isValidHttpUrl(candidate)) return candidate
+                val candidate = arr.optString(i, "").trim()
+                if (!candidate.equals("null", ignoreCase = true) &&
+                    CredentialRedactor.isValidHttpUrl(candidate)
+                ) {
+                    return candidate
+                }
             }
         }
-        val single = obj.optString("backdrop_path")
+        val single = obj.optCleanString("backdrop_path")
         return single.takeIf { CredentialRedactor.isValidHttpUrl(it) }
     }
 
@@ -476,8 +620,8 @@ class RemoteCatalogFetcher(
     private fun parseXtreamSeriesInfoSeasons(
         infoText: String,
         base: String,
-        encUser: String,
-        encPass: String,
+        username: String,
+        password: String,
         seriesId: String,
         seriesTitle: String,
         fallbackSynopsis: String?
@@ -493,16 +637,27 @@ class RemoteCatalogFetcher(
             val episodes = mutableListOf<Episode>()
             for (eIdx in 0 until epArray.length()) {
                 val epObj = epArray.optJSONObject(eIdx) ?: continue
-                val epId = epObj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val epId = epObj.optCleanString("id").takeIf { it.isNotEmpty() } ?: continue
                 val epNum = epObj.optInt("episode_num", eIdx + 1)
-                val epTitle = epObj.optString("title").trim().ifBlank { "Episódio $epNum" }
+                val epTitle = epObj.optCleanString("title").ifBlank { "Episódio $epNum" }
                 val infoObj = epObj.optJSONObject("info")
-                val epPlot = infoObj?.optString("plot")?.takeIf { it.isNotBlank() }
+                val epPlot = infoObj?.optCleanString("plot")?.takeIf { it.isNotEmpty() }
                     ?: fallbackSynopsis?.takeIf { it.isNotBlank() }
                     ?: "Temporada $seasonNum, Episódio $epNum de $seriesTitle."
                 val durationMin = (infoObj?.optInt("duration_secs", 0)?.div(60) ?: 0).takeIf { it > 0 } ?: 45
-                val ext = epObj.optString("container_extension").ifBlank { "mp4" }
-                val directSource = epObj.optString("direct_source").takeIf { CredentialRedactor.isValidHttpUrl(it) }
+                val ext = sanitizeContainerExtension(epObj.optCleanString("container_extension"), defaultExt = "mp4")
+                val directEndpoint = epObj.optCleanString("direct_source")
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { CredentialRedactor.parseStreamEndpoint(it) }
+                    ?.takeIf { CredentialRedactor.isValidHttpUrl(it.url) }
+                val streamUrl = directEndpoint?.url ?: buildXtreamStreamUrl(
+                    baseUrl = base,
+                    streamKind = "series",
+                    username = username,
+                    password = password,
+                    streamId = epId,
+                    extension = ext
+                )
                 episodes += Episode(
                     id = "xt_${seriesId}_s${seasonNum}e${epNum}_$epId",
                     seasonNumber = seasonNum,
@@ -510,7 +665,8 @@ class RemoteCatalogFetcher(
                     title = epTitle,
                     synopsis = epPlot,
                     durationMinutes = durationMin,
-                    streamUrl = directSource ?: "$base/series/$encUser/$encPass/$epId.$ext"
+                    streamUrl = streamUrl,
+                    httpHeaders = directEndpoint?.headers.orEmpty()
                 )
             }
             if (episodes.isNotEmpty()) {
@@ -528,5 +684,102 @@ class RemoteCatalogFetcher(
         private const val MAX_XTREAM_STREAMS = 15_000
         private const val MAX_XTREAM_SERIES = 8_000
         private const val PREFETCH_SERIES_INFO_COUNT = 16
+        private val validExtensionRegex = Regex("^[a-z0-9]{1,8}$")
+
+        internal fun JSONObject.optCleanString(key: String): String {
+            if (!has(key) || isNull(key)) return ""
+            val value = optString(key, "").trim()
+            return if (value.equals("null", ignoreCase = true)) "" else value
+        }
+
+        internal fun sanitizeContainerExtension(rawExt: String?, defaultExt: String): String {
+            val cleaned = rawExt
+                ?.trim()
+                ?.trimStart('.')
+                ?.substringBefore('?')
+                ?.substringBefore('&')
+                ?.lowercase(Locale.ROOT)
+                .orEmpty()
+            return if (cleaned.isEmpty() ||
+                cleaned == "null" ||
+                cleaned == "none" ||
+                !validExtensionRegex.matches(cleaned)
+            ) {
+                defaultExt
+            } else {
+                cleaned
+            }
+        }
+
+        internal fun resolveRedirectBase(finalUrl: String, fallbackBase: String): String {
+            val candidate = CredentialRedactor.normalizeServerBaseUrl(finalUrl)
+            return if (CredentialRedactor.isValidHttpUrl(candidate)) candidate else fallbackBase
+        }
+
+        internal fun buildXtreamApiUrl(
+            baseUrl: String,
+            username: String,
+            password: String,
+            action: String? = null,
+            extraParams: Map<String, String> = emptyMap()
+        ): String {
+            val cleanBase = CredentialRedactor.normalizeServerBaseUrl(baseUrl)
+            val parsed = cleanBase.toHttpUrlOrNull()
+                ?: throw IOException("Servidor Xtream inválido.")
+            return parsed.newBuilder()
+                .addPathSegment("player_api.php")
+                .addQueryParameter("username", username)
+                .addQueryParameter("password", password)
+                .apply {
+                    if (!action.isNullOrBlank()) {
+                        addQueryParameter("action", action)
+                    }
+                    extraParams.forEach { (k, v) ->
+                        addQueryParameter(k, v)
+                    }
+                }
+                .build()
+                .toString()
+        }
+
+        internal fun buildXtreamXmltvUrl(
+            baseUrl: String,
+            username: String,
+            password: String
+        ): String {
+            val cleanBase = CredentialRedactor.normalizeServerBaseUrl(baseUrl)
+            val parsed = cleanBase.toHttpUrlOrNull()
+                ?: throw IOException("Servidor Xtream inválido.")
+            return parsed.newBuilder()
+                .addPathSegment("xmltv.php")
+                .addQueryParameter("username", username)
+                .addQueryParameter("password", password)
+                .build()
+                .toString()
+        }
+
+        /**
+         * Uses OkHttp's RFC 3986 path segment encoder so spaces become `%20` (never `+`) and
+         * special characters in credentials cannot corrupt Xtream stream path routing.
+         */
+        internal fun buildXtreamStreamUrl(
+            baseUrl: String,
+            streamKind: String,
+            username: String,
+            password: String,
+            streamId: String,
+            extension: String
+        ): String {
+            val cleanBase = CredentialRedactor.normalizeServerBaseUrl(baseUrl)
+            val parsed = cleanBase.toHttpUrlOrNull()
+                ?: throw IOException("Servidor Xtream inválido.")
+            return parsed.newBuilder()
+                .addPathSegment(streamKind)
+                .addPathSegment(username)
+                .addPathSegment(password)
+                .addPathSegment("$streamId.$extension")
+                .build()
+                .toString()
+        }
     }
 }

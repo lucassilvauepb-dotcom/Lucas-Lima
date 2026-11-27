@@ -6,6 +6,7 @@ import androidx.annotation.OptIn
 import androidx.annotation.StringRes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as Media3Item
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -13,15 +14,10 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.cinelume.iptv.R
+import com.cinelume.iptv.data.remote.CredentialRedactor
 import com.cinelume.iptv.domain.model.PlaybackRequest
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -100,12 +96,27 @@ class Media3PlayerController(
     @Volatile
     private var useBrowserFallbackUa: Boolean = false
 
+    @Volatile
+    private var currentStreamHeaders: Map<String, String> = emptyMap()
+
+    private val playbackCookieJar = PlaybackCookieJar()
+
     private val defaultDataSourceFactory: DataSource.Factory by lazy {
-        CineLumeMediaSourceConfig.buildDataSourceFactory(appContext, useBrowserFallbackUserAgent = false)
+        CineLumeMediaSourceConfig.buildDataSourceFactory(
+            context = appContext,
+            useBrowserFallbackUserAgent = false,
+            cookieJar = playbackCookieJar,
+            streamHeadersProvider = { currentStreamHeaders }
+        )
     }
 
     private val browserDataSourceFactory: DataSource.Factory by lazy {
-        CineLumeMediaSourceConfig.buildDataSourceFactory(appContext, useBrowserFallbackUserAgent = true)
+        CineLumeMediaSourceConfig.buildDataSourceFactory(
+            context = appContext,
+            useBrowserFallbackUserAgent = true,
+            cookieJar = playbackCookieJar,
+            streamHeadersProvider = { currentStreamHeaders }
+        )
     }
 
     private val dynamicDataSourceFactory = DataSource.Factory {
@@ -117,15 +128,13 @@ class Media3PlayerController(
     }
 
     private val player: ExoPlayer = ExoPlayer.Builder(appContext)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(dynamicDataSourceFactory))
+        .setMediaSourceFactory(CineLumeMediaSourceConfig.buildMediaSourceFactory(dynamicDataSourceFactory))
         .build()
 
     override val exoPlayer: ExoPlayer = player
 
     private var lastRequest: PlaybackRequest? = null
     private var attemptPlanner: PlaybackAttemptPlanner? = null
-    private val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var preflightJob: Job? = null
 
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -160,12 +169,19 @@ class Media3PlayerController(
 
         override fun onPlayerError(error: PlaybackException) {
             val planner = attemptPlanner
-            val isAccessDenied = CineLumeMediaSourceConfig.isHttpForbiddenOrUnauthorized(error)
-            when (val nextAction = planner?.onFailure(isAccessDenied)) {
+            val isUnauthorized = CineLumeMediaSourceConfig.isHttpUnauthorized(error)
+            val isForbidden = CineLumeMediaSourceConfig.isHttpForbidden(error)
+            when (
+                val nextAction = planner?.onFailure(
+                    isHttpAccessDenied = isForbidden,
+                    isHttpUnauthorized = isUnauthorized
+                )
+            ) {
                 is PlaybackAttemptPlanner.NextAction.Retry -> {
                     val resumePos = player.currentPosition.coerceAtLeast(lastRequest?.startPositionMs ?: 0L)
                     prepareCandidate(
                         url = nextAction.url,
+                        headers = nextAction.headers,
                         useBrowserUa = nextAction.useBrowserUserAgent,
                         startPositionMs = resumePos
                     )
@@ -189,11 +205,32 @@ class Media3PlayerController(
     }
 
     override fun load(request: PlaybackRequest) {
-        preflightJob?.cancel()
         lastRequest = request
+        playbackCookieJar.clear()
+
+        val primaryEndpoint = CredentialRedactor.parseStreamEndpoint(request.streamUrl)
+        val mergedPrimaryHeaders = CredentialRedactor.mergeHeaders(
+            base = primaryEndpoint.headers,
+            override = request.httpHeaders
+        )
+        val headerLookup = linkedMapOf<String, Map<String, String>>()
+        headerLookup[primaryEndpoint.url] = mergedPrimaryHeaders
+        val cleanFallbacks = request.fallbackStreamUrls.map { rawFallback ->
+            val fbEndpoint = CredentialRedactor.parseStreamEndpoint(rawFallback)
+            val fbHeaders = CredentialRedactor.mergeHeaders(
+                base = fbEndpoint.headers,
+                override = request.fallbackStreamHeaders[rawFallback]
+                    ?: request.fallbackStreamHeaders[fbEndpoint.url]
+                    ?: emptyMap()
+            )
+            headerLookup[fbEndpoint.url] = fbHeaders
+            fbEndpoint.url
+        }
+
         val planner = PlaybackAttemptPlanner(
-            primaryUrl = request.streamUrl,
-            fallbackUrls = request.fallbackStreamUrls
+            primaryUrl = primaryEndpoint.url,
+            fallbackUrls = cleanFallbacks,
+            headerMap = headerLookup
         )
         attemptPlanner = planner
         _snapshot.update {
@@ -204,40 +241,33 @@ class Media3PlayerController(
             )
         }
         val startPos = request.startPositionMs.coerceAtLeast(0L)
-        preflightJob = controllerScope.launch {
-            val defaultUa = CineLumeMediaSourceConfig.defaultMedia3UserAgent(appContext)
-            when (val resolution = StreamUrlProber.resolvePlayableAttempt(planner, defaultUa)) {
-                is StreamUrlProber.ProbeResolution.Ready -> {
-                    prepareCandidate(
-                        url = resolution.url,
-                        useBrowserUa = resolution.useBrowserUserAgent,
-                        startPositionMs = startPos
-                    )
-                }
-                is StreamUrlProber.ProbeResolution.Failed -> {
-                    val detail = when (resolution.httpCode) {
-                        401 -> "Autenticação recusada (HTTP 401)"
-                        403 -> "Acesso recusado pelo servidor (HTTP 403)"
-                        404, 410 -> "Stream não encontrado (HTTP ${resolution.httpCode})"
-                        in 500..599 -> "Servidor de mídia indisponível (HTTP ${resolution.httpCode})"
-                        else -> "Stream indisponível no momento"
-                    }
-                    _snapshot.update {
-                        it.copy(
-                            status = PlaybackStatus.Error(detail),
-                            isPlaying = false
-                        )
-                    }
-                }
+        if (planner.currentUrl.isBlank()) {
+            _snapshot.update {
+                it.copy(
+                    status = PlaybackStatus.Error("Endereço de stream inválido"),
+                    isPlaying = false
+                )
             }
+            return
         }
+        // Start playback directly via unified OkHttp DataSource without any preflight GET
+        // so single-connection IPTV accounts and single-use redirect tokens are never consumed.
+        prepareCandidate(
+            url = planner.currentUrl,
+            headers = planner.currentHeaders,
+            useBrowserUa = false,
+            startPositionMs = startPos
+        )
     }
 
     private fun prepareCandidate(
         url: String,
+        headers: Map<String, String>,
         useBrowserUa: Boolean,
         startPositionMs: Long
     ) {
+        val endpoint = CredentialRedactor.parseStreamEndpoint(url)
+        currentStreamHeaders = CredentialRedactor.mergeHeaders(endpoint.headers, headers)
         useBrowserFallbackUa = useBrowserUa
         _snapshot.update {
             it.copy(
@@ -245,8 +275,13 @@ class Media3PlayerController(
                 isPlaying = false
             )
         }
-        val mediaItem = Media3Item.fromUri(url)
-        player.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
+        val cleanPath = endpoint.url.substringBefore('?').lowercase(Locale.ROOT)
+        val mediaItemBuilder = Media3Item.Builder().setUri(endpoint.url)
+        when {
+            cleanPath.endsWith(".m3u8") -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            cleanPath.endsWith(".mpd") -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
+        }
+        player.setMediaItem(mediaItemBuilder.build(), startPositionMs.coerceAtLeast(0L))
         player.prepare()
         player.playWhenReady = true
     }
@@ -327,8 +362,7 @@ class Media3PlayerController(
     }
 
     override fun release() {
-        preflightJob?.cancel()
-        controllerScope.cancel()
+        playbackCookieJar.clear()
         player.removeListener(listener)
         player.release()
     }

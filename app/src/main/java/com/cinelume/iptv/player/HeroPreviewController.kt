@@ -25,16 +25,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.cinelume.iptv.R
-import com.cinelume.iptv.data.AuthorizedDemoStreams
+import com.cinelume.iptv.data.remote.CredentialRedactor
 import com.cinelume.iptv.domain.model.MediaItem
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -84,15 +80,28 @@ class Media3HeroPreviewBackend(
 
     @Volatile
     private var useBrowserFallbackUa: Boolean = false
+    @Volatile
+    private var activeHeaders: Map<String, String> = emptyMap()
     private var retriedBrowserUa: Boolean = false
     private var activeStreamUrl: String? = null
+    private val previewCookieJar = PlaybackCookieJar()
 
     private val defaultDataSourceFactory: DataSource.Factory by lazy {
-        CineLumeMediaSourceConfig.buildDataSourceFactory(appContext, useBrowserFallbackUserAgent = false)
+        CineLumeMediaSourceConfig.buildDataSourceFactory(
+            context = appContext,
+            useBrowserFallbackUserAgent = false,
+            cookieJar = previewCookieJar,
+            streamHeadersProvider = { activeHeaders }
+        )
     }
 
     private val browserDataSourceFactory: DataSource.Factory by lazy {
-        CineLumeMediaSourceConfig.buildDataSourceFactory(appContext, useBrowserFallbackUserAgent = true)
+        CineLumeMediaSourceConfig.buildDataSourceFactory(
+            context = appContext,
+            useBrowserFallbackUserAgent = true,
+            cookieJar = previewCookieJar,
+            streamHeadersProvider = { activeHeaders }
+        )
     }
 
     private val dynamicDataSourceFactory = DataSource.Factory {
@@ -102,9 +111,6 @@ class Media3HeroPreviewBackend(
             defaultDataSourceFactory.createDataSource()
         }
     }
-
-    private val backendScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var probeJob: Job? = null
 
     private var player: ExoPlayer? = null
     @Volatile
@@ -126,10 +132,13 @@ class Media3HeroPreviewBackend(
         override fun onPlayerError(error: PlaybackException) {
             val gen = activeGeneration
             val url = activeStreamUrl
+            val isForbidden403 = CineLumeMediaSourceConfig.isHttpForbidden(error)
+            val hasCustomUa = activeHeaders.keys.any { it.equals("User-Agent", ignoreCase = true) }
             if (gen != 0L &&
                 url != null &&
                 !retriedBrowserUa &&
-                CineLumeMediaSourceConfig.isHttpForbiddenOrUnauthorized(error)
+                isForbidden403 &&
+                !hasCustomUa
             ) {
                 retriedBrowserUa = true
                 useBrowserFallbackUa = true
@@ -153,7 +162,7 @@ class Media3HeroPreviewBackend(
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
         return ExoPlayer.Builder(appContext)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dynamicDataSourceFactory))
+            .setMediaSourceFactory(CineLumeMediaSourceConfig.buildMediaSourceFactory(dynamicDataSourceFactory))
             .build()
             .apply {
                 volume = 0f
@@ -171,48 +180,29 @@ class Media3HeroPreviewBackend(
         onFirstFrameRendered: (Long) -> Unit,
         onPlaybackFailed: (Long) -> Unit
     ) {
-        probeJob?.cancel()
         val exo = ensurePlayer()
+        val endpoint = CredentialRedactor.parseStreamEndpoint(streamUrl)
+        previewCookieJar.clear()
         activeGeneration = generation
-        activeStreamUrl = streamUrl
+        activeStreamUrl = endpoint.url
+        activeHeaders = endpoint.headers
         retriedBrowserUa = false
         useBrowserFallbackUa = false
         firstFrameCallback = onFirstFrameRendered
         failedCallback = onPlaybackFailed
 
-        val fallbacks = if (streamUrl in AuthorizedDemoStreams.ALL_DEMO_URLS) {
-            AuthorizedDemoStreams.FALLBACK_STREAMS.filter { it != streamUrl }
-        } else {
-            emptyList()
-        }
-        val planner = PlaybackAttemptPlanner(streamUrl, fallbacks)
-        probeJob = backendScope.launch {
-            val defaultUa = CineLumeMediaSourceConfig.defaultMedia3UserAgent(appContext)
-            when (val resolution = StreamUrlProber.resolvePlayableAttempt(planner, defaultUa)) {
-                is StreamUrlProber.ProbeResolution.Ready -> {
-                    if (activeGeneration != generation) return@launch
-                    activeStreamUrl = resolution.url
-                    useBrowserFallbackUa = resolution.useBrowserUserAgent
-                    retriedBrowserUa = resolution.useBrowserUserAgent
-                    exo.volume = 0f
-                    exo.repeatMode = Player.REPEAT_MODE_ONE
-                    exo.setMediaItem(Media3Item.fromUri(resolution.url))
-                    exo.prepare()
-                    exo.playWhenReady = true
-                }
-                is StreamUrlProber.ProbeResolution.Failed -> {
-                    if (activeGeneration == generation) {
-                        failedCallback?.invoke(generation)
-                    }
-                }
-            }
-        }
+        exo.volume = 0f
+        exo.repeatMode = Player.REPEAT_MODE_ONE
+        exo.setMediaItem(Media3Item.fromUri(endpoint.url))
+        exo.prepare()
+        exo.playWhenReady = true
     }
 
     override fun stopAndClear() {
-        probeJob?.cancel()
+        previewCookieJar.clear()
         activeGeneration = 0L
         activeStreamUrl = null
+        activeHeaders = emptyMap()
         retriedBrowserUa = false
         useBrowserFallbackUa = false
         firstFrameCallback = null
@@ -225,9 +215,9 @@ class Media3HeroPreviewBackend(
     }
 
     override fun release() {
-        probeJob?.cancel()
-        backendScope.cancel()
+        previewCookieJar.clear()
         activeGeneration = 0L
+        activeHeaders = emptyMap()
         firstFrameCallback = null
         failedCallback = null
         player?.let { exo ->

@@ -3,6 +3,7 @@ package com.cinelume.iptv.data.remote
 import com.cinelume.iptv.domain.model.MediaItem
 import java.io.BufferedReader
 import java.io.StringReader
+import java.util.Locale
 
 data class M3uParseResult(
     val items: List<MediaItem>,
@@ -10,8 +11,8 @@ data class M3uParseResult(
 )
 
 /**
- * Streaming-safe #EXTM3U / #EXTINF / #EXTGRP playlist parser with automatic EPG URL discovery
- * and movie/series grouping via CatalogGrouper.
+ * Streaming-safe #EXTM3U / #EXTINF / #EXTGRP / #EXTVLCOPT / #KODIPROP playlist parser
+ * with pipe-header extraction, automatic EPG URL discovery, and movie/series grouping.
  */
 object M3uParser {
 
@@ -29,6 +30,7 @@ object M3uParser {
         var pendingTitle: String? = null
         var pendingAttrs: Map<String, String> = emptyMap()
         var pendingExtGrp: String? = null
+        val pendingHeaders = linkedMapOf<String, String>()
         val rawEntries = mutableListOf<RawCatalogEntry>()
 
         reader.useLines { lines ->
@@ -47,14 +49,20 @@ object M3uParser {
                         val candidateEpg = headerAttrs["url-tvg"]
                             ?: headerAttrs["x-tvg-url"]
                             ?: headerAttrs["tvg-url"]
-                        if (!candidateEpg.isNullOrBlank() && CredentialRedactor.isValidHttpUrl(candidateEpg)) {
-                            discoveredEpgUrl = candidateEpg
+                        if (!candidateEpg.isNullOrBlank()) {
+                            val epgEndpoint = CredentialRedactor.parseStreamEndpoint(candidateEpg)
+                            if (CredentialRedactor.isValidHttpUrl(epgEndpoint.url)) {
+                                discoveredEpgUrl = epgEndpoint.url
+                            }
                         }
                     }
 
                     line.startsWith("#EXTINF", ignoreCase = true) -> {
                         pendingAttrs = extractAttributes(line)
                         pendingExtGrp = null
+                        pendingHeaders.clear()
+                        // Preserve inline VLC/Kodi attributes if present on #EXTINF
+                        applyVlcAttributesFromExtInf(pendingAttrs, pendingHeaders)
                         val commaIndex = line.indexOf(',')
                         val titleAfterComma = if (commaIndex >= 0 && commaIndex + 1 < line.length) {
                             line.substring(commaIndex + 1).trim()
@@ -71,30 +79,45 @@ object M3uParser {
                         }
                     }
 
+                    line.startsWith("#EXTVLCOPT:", ignoreCase = true) -> {
+                        parseExtVlcOpt(line.substringAfter(':'), pendingHeaders)
+                    }
+
+                    line.startsWith("#KODIPROP:", ignoreCase = true) -> {
+                        parseKodiProp(line.substringAfter(':'), pendingHeaders)
+                    }
+
                     line.startsWith("#") -> {
-                        // Preserve pending #EXTINF metadata across #EXTVLCOPT / #KODIPROP / #EXT-X-* lines
+                        // Preserve pending #EXTINF/#EXTVLCOPT/#KODIPROP metadata across #EXT-X-* comments
                     }
 
                     else -> {
-                        if (CredentialRedactor.isValidHttpUrl(line) && !pendingTitle.isNullOrBlank()) {
+                        val endpoint = CredentialRedactor.parseStreamEndpoint(line)
+                        if (CredentialRedactor.isValidHttpUrl(endpoint.url) && !pendingTitle.isNullOrBlank()) {
                             val group = pendingAttrs["group-title"]
                                 ?.takeIf { it.isNotBlank() }
                                 ?: pendingExtGrp.orEmpty()
+                            val combinedHeaders = CredentialRedactor.mergeHeaders(
+                                base = pendingHeaders,
+                                override = endpoint.headers
+                            )
                             rawEntries += RawCatalogEntry(
                                 rawTitle = pendingTitle,
                                 groupTitle = group,
-                                streamUrl = line,
+                                streamUrl = endpoint.url,
                                 logoUrl = pendingAttrs["tvg-logo"]?.takeIf {
                                     CredentialRedactor.isValidHttpUrl(it)
                                 },
                                 epgChannelId = pendingAttrs["tvg-id"]?.takeIf { it.isNotBlank() },
                                 channelNumber = pendingAttrs["tvg-chno"]?.toIntOrNull(),
-                                languageHint = pendingAttrs["tvg-language"]?.takeIf { it.isNotBlank() }
+                                languageHint = pendingAttrs["tvg-language"]?.takeIf { it.isNotBlank() },
+                                httpHeaders = combinedHeaders
                             )
                         }
                         pendingTitle = null
                         pendingAttrs = emptyMap()
                         pendingExtGrp = null
+                        pendingHeaders.clear()
                     }
                 }
             }
@@ -107,10 +130,58 @@ object M3uParser {
         )
     }
 
+    private fun applyVlcAttributesFromExtInf(
+        attrs: Map<String, String>,
+        target: MutableMap<String, String>
+    ) {
+        attrs["http-user-agent"]?.let { ua ->
+            CredentialRedactor.sanitizeHeaderValue(ua)?.let { target["User-Agent"] = it }
+        }
+        (attrs["http-referrer"] ?: attrs["http-referer"] ?: attrs["referer"])?.let { ref ->
+            CredentialRedactor.sanitizeHeaderValue(ref)?.let { target["Referer"] = it }
+        }
+        (attrs["http-origin"] ?: attrs["origin"])?.let { origin ->
+            CredentialRedactor.sanitizeHeaderValue(origin)?.let { target["Origin"] = it }
+        }
+        (attrs["http-cookie"] ?: attrs["cookie"])?.let { cookie ->
+            CredentialRedactor.sanitizeHeaderValue(cookie)?.let { target["Cookie"] = it }
+        }
+    }
+
+    private fun parseExtVlcOpt(directive: String, target: MutableMap<String, String>) {
+        val eqIdx = directive.indexOf('=')
+        if (eqIdx <= 0 || eqIdx >= directive.lastIndex) return
+        val key = directive.substring(0, eqIdx).trim().lowercase(Locale.ROOT)
+        val rawValue = directive.substring(eqIdx + 1).trim().trim('"', '\'')
+        val value = CredentialRedactor.sanitizeHeaderValue(rawValue) ?: return
+        when (key) {
+            "http-user-agent" -> target["User-Agent"] = value
+            "http-referrer", "http-referer" -> target["Referer"] = value
+            "http-origin" -> target["Origin"] = value
+            "http-cookie" -> target["Cookie"] = value
+            "http-authorization" -> target["Authorization"] = value
+        }
+    }
+
+    private fun parseKodiProp(directive: String, target: MutableMap<String, String>) {
+        val eqIdx = directive.indexOf('=')
+        if (eqIdx <= 0 || eqIdx >= directive.lastIndex) return
+        val key = directive.substring(0, eqIdx).trim().lowercase(Locale.ROOT)
+        val rawValue = directive.substring(eqIdx + 1).trim()
+        if (key == "inputstream.adaptive.stream_headers" ||
+            key == "inputstream.adaptive.manifest_headers"
+        ) {
+            val parsed = CredentialRedactor.parseKeyValueHeaders(rawValue)
+            parsed.forEach { (headerName, headerVal) ->
+                target[headerName] = headerVal
+            }
+        }
+    }
+
     private fun extractAttributes(line: String): Map<String, String> {
         val result = mutableMapOf<String, String>()
         attributeRegex.findAll(line).forEach { match ->
-            val key = match.groupValues[1].lowercase()
+            val key = match.groupValues[1].lowercase(Locale.ROOT)
             val value = match.groupValues[2].trim()
             if (value.isNotEmpty()) {
                 result[key] = value
