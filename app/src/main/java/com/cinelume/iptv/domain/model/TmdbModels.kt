@@ -38,7 +38,9 @@ data class TmdbSettings(
     val imageQuality: TmdbImageQuality = TmdbImageQuality.BALANCED,
     val logosEnabled: Boolean = true,
     val trailersEnabled: Boolean = true,
-    val castEnabled: Boolean = true
+    val castEnabled: Boolean = true,
+    val hasBuiltInCredential: Boolean = false,
+    val hasPersonalCredential: Boolean = false
 )
 
 data class TmdbCastMember(

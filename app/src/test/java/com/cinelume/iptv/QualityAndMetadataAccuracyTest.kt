@@ -523,8 +523,12 @@ class QualityAndMetadataAccuracyTest {
                 CineLumePlayerScreen(
                     request = untaggedRequest,
                     isTv = false,
-                    playerController = fakeController,
-                    onProgressSaved = { _, _, _ -> },
+                    controllerFactory = { fakeController },
+                    voiceSessionEnabled = false,
+                    hasNextEpisode = false,
+                    onProgressUpdate = { _, _, _, _ -> },
+                    onNextEpisode = {},
+                    onSwitchChannel = {},
                     onBack = {}
                 )
             }

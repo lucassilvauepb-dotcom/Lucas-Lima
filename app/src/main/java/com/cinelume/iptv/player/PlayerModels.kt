@@ -23,6 +23,7 @@ import com.cinelume.iptv.domain.model.PlaybackRequest
 import com.cinelume.iptv.domain.model.PlaybackVerifiedTelemetry
 import com.cinelume.iptv.domain.model.VideoQuality
 import com.cinelume.iptv.domain.model.classifyVideoResolution
+import com.cinelume.iptv.domain.model.MediaType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,12 +37,16 @@ enum class AspectRatioMode(
 ) {
     FIT(R.string.player_aspect_fit, AspectRatioFrameLayout.RESIZE_MODE_FIT),
     FILL(R.string.player_aspect_fill, AspectRatioFrameLayout.RESIZE_MODE_FILL),
-    ZOOM(R.string.player_aspect_zoom, AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
+    ZOOM(R.string.player_aspect_zoom, AspectRatioFrameLayout.RESIZE_MODE_ZOOM),
+    WIDTH(R.string.player_aspect_width, AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH),
+    HEIGHT(R.string.player_aspect_height, AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT);
 
     fun next(): AspectRatioMode = when (this) {
         FIT -> FILL
         FILL -> ZOOM
-        ZOOM -> FIT
+        ZOOM -> WIDTH
+        WIDTH -> HEIGHT
+        HEIGHT -> FIT
     }
 }
 
@@ -77,6 +82,7 @@ interface CineLumePlayerController {
     val exoPlayer: ExoPlayer?
     fun load(request: PlaybackRequest)
     fun togglePlayPause()
+    fun play() { if (!snapshot.value.isPlaying) togglePlayPause() }
     fun pause()
     fun seekBy(deltaMs: Long)
     fun seekTo(positionMs: Long)
@@ -142,9 +148,13 @@ class Media3PlayerController(
     private var attemptPlanner: PlaybackAttemptPlanner? = null
     private var latestVideoWidth: Int = 0
     private var latestVideoHeight: Int = 0
+    private var released = false
+    private var wantsPlayback = true
+    private var hasReachedReady = false
 
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) hasReachedReady = true
             val status = when (playbackState) {
                 Player.STATE_IDLE -> PlaybackStatus.Loading
                 Player.STATE_BUFFERING -> PlaybackStatus.Buffering
@@ -197,7 +207,8 @@ class Media3PlayerController(
                 )
             ) {
                 is PlaybackAttemptPlanner.NextAction.Retry -> {
-                    val resumePos = player.currentPosition.coerceAtLeast(lastRequest?.startPositionMs ?: 0L)
+                    val resumePos = if (hasReachedReady) player.currentPosition.coerceAtLeast(0L)
+                        else lastRequest?.startPositionMs ?: 0L
                     prepareCandidate(
                         url = nextAction.url,
                         headers = nextAction.headers,
@@ -224,6 +235,12 @@ class Media3PlayerController(
     }
 
     override fun load(request: PlaybackRequest) {
+        if (released) return
+        wantsPlayback = true
+        hasReachedReady = false
+        attemptPlanner = null
+        player.stop()
+        player.clearMediaItems()
         lastRequest = request
         playbackCookieJar.clear()
 
@@ -258,6 +275,10 @@ class Media3PlayerController(
             it.copy(
                 status = PlaybackStatus.Loading,
                 positionMs = request.startPositionMs,
+                durationMs = 0L,
+                audioTracks = emptyList(),
+                subtitleTracks = emptyList(),
+                subtitlesDisabled = true,
                 isPlaying = false,
                 verifiedTelemetry = null
             )
@@ -300,30 +321,39 @@ class Media3PlayerController(
                 verifiedTelemetry = null
             )
         }
+        if (released) return
         val cleanPath = endpoint.url.substringBefore('?').lowercase(Locale.ROOT)
         val mediaItemBuilder = Media3Item.Builder().setUri(endpoint.url)
         when {
             cleanPath.endsWith(".m3u8") -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
             cleanPath.endsWith(".mpd") -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
         }
-        player.setMediaItem(mediaItemBuilder.build(), startPositionMs.coerceAtLeast(0L))
+        val position = if (lastRequest?.mediaType == MediaType.LIVE_CHANNEL) C.TIME_UNSET
+            else startPositionMs.coerceAtLeast(0L)
+        player.setMediaItem(mediaItemBuilder.build(), position)
         player.prepare()
-        player.playWhenReady = true
+        player.playWhenReady = wantsPlayback
     }
 
     override fun togglePlayPause() {
-        if (player.isPlaying) {
-            player.pause()
-        } else {
-            if (player.playbackState == Player.STATE_ENDED) {
-                player.seekTo(0L)
-            }
-            player.play()
+        if (wantsPlayback) pause() else play()
+    }
+
+    override fun play() {
+        if (released) return
+        if (_snapshot.value.status is PlaybackStatus.Error) {
+            retry()
+            return
         }
+        wantsPlayback = true
+        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+        player.play()
         syncProgress()
     }
 
     override fun pause() {
+        if (released) return
+        wantsPlayback = false
         player.pause()
         syncProgress()
     }
@@ -353,6 +383,8 @@ class Media3PlayerController(
 
     override fun selectAudioTrack(choice: TrackChoice) {
         val group = player.currentTracks.groups.getOrNull(choice.groupIndex) ?: return
+        if (group.type != C.TRACK_TYPE_AUDIO || choice.trackIndex !in 0 until group.length ||
+            !group.isTrackSupported(choice.trackIndex)) return
         val updatedParams = player.trackSelectionParameters
             .buildUpon()
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, choice.trackIndex))
@@ -367,6 +399,8 @@ class Media3PlayerController(
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
         } else {
             val group = player.currentTracks.groups.getOrNull(choice.groupIndex) ?: return
+            if (group.type != C.TRACK_TYPE_TEXT || choice.trackIndex !in 0 until group.length ||
+                !group.isTrackSupported(choice.trackIndex)) return
             builder
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                 .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, choice.trackIndex))
@@ -377,6 +411,7 @@ class Media3PlayerController(
     }
 
     override fun syncProgress() {
+        if (released || player.mediaItemCount == 0) return
         _snapshot.update { state ->
             state.copy(
                 isPlaying = player.isPlaying,
@@ -387,6 +422,8 @@ class Media3PlayerController(
     }
 
     override fun release() {
+        if (released) return
+        released = true
         playbackCookieJar.clear()
         player.removeListener(listener)
         player.release()
@@ -397,6 +434,7 @@ class Media3PlayerController(
         val subtitles = mutableListOf<TrackChoice>()
         tracks.groups.forEachIndexed { groupIdx, group ->
             for (trackIdx in 0 until group.length) {
+                if (!group.isTrackSupported(trackIdx)) continue
                 val format = group.getTrackFormat(trackIdx)
                 val lang = format.language?.uppercase(Locale.ROOT) ?: "UND"
                 val label = format.label ?: lang

@@ -212,6 +212,7 @@ fun CineLumeApp(
                                     onOpenProfiles = { viewModel.openDestination(CineLumeDestination.Profiles) },
                                     onOpenTmdbSettings = { viewModel.openDestination(CineLumeDestination.TmdbSettings) },
                                     onSelectCategory = viewModel::selectCategory,
+                                    onFilterSelected = viewModel::onMobileFilterSelected,
                                     onRefreshActiveSource = viewModel::refreshActiveSource,
                                     onLoadMoreInSection = viewModel::loadMoreInSection
                                 )
@@ -352,7 +353,8 @@ fun CineLumeApp(
                                     viewModel.switchLiveChannel(destination.request, offset)
                                 },
                                 onBack = { viewModel.navigateBack() },
-                                onTelemetryVerified = viewModel::onPlaybackTelemetryVerified
+                                onTelemetryVerified = viewModel::onPlaybackTelemetryVerified,
+                                voiceSessionEnabled = destination == uiState.currentDestination
                             )
                         }
 

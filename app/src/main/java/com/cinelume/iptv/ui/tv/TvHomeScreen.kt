@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -85,8 +86,8 @@ import com.cinelume.iptv.domain.model.catalogWaitingForContent
 import com.cinelume.iptv.domain.model.CatalogSectionId
 import com.cinelume.iptv.domain.model.GenreCatalogSection
 import com.cinelume.iptv.domain.model.MediaItem
-import com.cinelume.iptv.domain.model.MediaType
 import com.cinelume.iptv.domain.model.MobileCatalogFilter
+import com.cinelume.iptv.domain.model.MediaType
 import com.cinelume.iptv.domain.model.SourceType
 import com.cinelume.iptv.domain.model.SyncBannerState
 import com.cinelume.iptv.player.HeroPreviewUiSnapshot
@@ -137,6 +138,7 @@ fun TvHomeScreen(
     onOpenProfiles: () -> Unit = {},
     onOpenTmdbSettings: () -> Unit = {},
     onSelectCategory: (String?) -> Unit = {},
+    onFilterSelected: (MobileCatalogFilter) -> Unit = {},
     onRefreshActiveSource: () -> Unit = {},
     onLoadMoreInSection: (CatalogSectionId) -> Unit = {}
 ) {
@@ -166,7 +168,7 @@ fun TvHomeScreen(
     }
 
     // Deterministic focus & scroll restoration on initial load and whenever returning to Home
-    LaunchedEffect(uiState.focusRestoreToken, uiState.sections.size) {
+    LaunchedEffect(uiState.focusRestoreToken, uiState.isCacheInitializing, uiState.sections.isNotEmpty()) {
         val anchor = uiState.lastFocusAnchor
         val targetSectionIndex = if (anchor != null) {
             uiState.sections.indexOfFirst { it.id == anchor.sectionId }
@@ -280,6 +282,22 @@ fun TvHomeScreen(
             ) {
                 if (showCategoryRow) {
                     item(key = "tv_category_strip") {
+                        Column {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 48.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(MobileCatalogFilter.entries, key = { it.name }) { filter ->
+                                    val label = stringResource(when (filter) {
+                                        MobileCatalogFilter.ALL -> R.string.filter_all
+                                        MobileCatalogFilter.MOVIES -> R.string.filter_movies
+                                        MobileCatalogFilter.SERIES -> R.string.filter_series
+                                        MobileCatalogFilter.LIVE_TV -> R.string.filter_live
+                                    })
+                                    TvCategoryChip(label, uiState.mobileFilter == filter,
+                                        "tv_type_${filter.name}", { onFilterSelected(filter) })
+                                }
+                            }
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 48.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -308,6 +326,7 @@ fun TvHomeScreen(
                                     onClick = { onSelectCategory(category) }
                                 )
                             }
+                        }
                         }
                     }
                 }
@@ -529,7 +548,7 @@ private fun TvHeroSpotlight(
                         )
                     }
                     item.genres.firstOrNull()?.let { genre ->
-                        QualityBadge(label = genre)
+                        QualityBadge(label = genre, modifier = Modifier.widthIn(max = 150.dp))
                     }
                 } else {
                     item.highestQualityInfo?.let { info ->
@@ -666,16 +685,10 @@ private fun TvHeroSpotlight(
                 ) {
                     Icon(
                         imageVector = if (item.isInMyList) Icons.Rounded.Check else Icons.Rounded.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(
-                            if (item.isInMyList) R.string.action_my_list_added
-                            else R.string.action_my_list_add
+                        contentDescription = stringResource(
+                            if (item.isInMyList) R.string.action_my_list_added else R.string.action_my_list_add
                         ),
-                        style = MaterialTheme.typography.labelLarge
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -1043,109 +1056,119 @@ private fun TvTopHeaderBar(
     onOpenTmdbSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    BoxWithConstraints(modifier = modifier) {
+        val compact = maxWidth < 1080.dp
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            CineLumeBrandMark(iconSize = 30.dp, showDemoBadge = isDemoSource)
-            if (syncBanner is SyncBannerState.Syncing || syncBanner is SyncBannerState.PreservedCache) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(ObsidianBase.copy(alpha = 0.84f))
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                        .testTag("tv_sync_banner"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Sync,
-                        contentDescription = null,
-                        tint = if (syncBanner is SyncBannerState.Syncing) LumeTeal else LumeAmber,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = when (syncBanner) {
-                            SyncBannerState.Syncing -> stringResource(R.string.sync_refreshing)
-                            is SyncBannerState.PreservedCache -> syncBanner.reason
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CineLumeBrandMark(iconSize = 30.dp, showDemoBadge = isDemoSource, compact = compact)
+                if (syncBanner is SyncBannerState.Syncing || syncBanner is SyncBannerState.PreservedCache) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(ObsidianBase.copy(alpha = 0.84f))
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .testTag("tv_sync_banner"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Sync,
+                            contentDescription = null,
+                            tint = if (syncBanner is SyncBannerState.Syncing) LumeTeal else LumeAmber,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = when (syncBanner) {
+                                SyncBannerState.Syncing -> stringResource(R.string.sync_refreshing)
+                                is SyncBannerState.PreservedCache -> syncBanner.reason
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            modifier = Modifier.widthIn(max = if (compact) 72.dp else 160.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
-        }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TvTopNavButton(
-                icon = Icons.Rounded.Search,
-                label = stringResource(R.string.nav_search),
-                testTag = "tv_nav_search_button",
-                onClick = onOpenSearch
-            )
-            if (showCategoryToggle) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TvTopNavButton(
-                    icon = Icons.Rounded.Category,
+                    icon = Icons.Rounded.Search,
+                    label = if (compact) null else stringResource(R.string.nav_search),
+                    contentDescription = stringResource(R.string.nav_search),
+                    testTag = "tv_nav_search_button",
+                    onClick = onOpenSearch
+                )
+                if (showCategoryToggle) {
+                    TvTopNavButton(
+                        icon = Icons.Rounded.Category,
+                        label = null,
+                        contentDescription = stringResource(R.string.nav_categories),
+                        testTag = "tv_nav_categories_button",
+                        onClick = onToggleCategories
+                    )
+                }
+                TvTopNavButton(
+                    icon = Icons.Rounded.LiveTv,
+                    label = if (compact) null else stringResource(R.string.nav_epg),
+                    contentDescription = stringResource(R.string.nav_epg),
+                    testTag = "tv_nav_epg_button",
+                    onClick = onOpenEpg
+                )
+                TvTopNavButton(
+                    icon = Icons.Rounded.History,
+                    label = if (compact) null else stringResource(R.string.nav_history),
+                    contentDescription = stringResource(R.string.nav_history),
+                    testTag = "tv_nav_history_button",
+                    onClick = onOpenHistory
+                )
+                TvTopNavButton(
+                    icon = Icons.Rounded.Dns,
+                    label = if (compact) null else stringResource(R.string.nav_sources),
+                    contentDescription = stringResource(R.string.nav_sources),
+                    testTag = "tv_nav_sources_button",
+                    onClick = onOpenSources
+                )
+                TvTopNavButton(
+                    icon = Icons.Rounded.AutoAwesome,
                     label = null,
-                    contentDescription = stringResource(R.string.nav_categories),
-                    testTag = "tv_nav_categories_button",
-                    onClick = onToggleCategories
+                    contentDescription = stringResource(R.string.nav_tmdb_settings),
+                    testTag = "tv_nav_tmdb_settings_button",
+                    onClick = onOpenTmdbSettings
+                )
+                TvTopNavButton(
+                    icon = Icons.Rounded.Person,
+                    label = if (compact) null else activeProfileName,
+                    contentDescription = stringResource(R.string.nav_profiles) + ": " + activeProfileName,
+                    testTag = "tv_nav_profiles_button",
+                    onClick = onOpenProfiles
+                )
+                TvTopNavButton(
+                    icon = Icons.Rounded.GridView,
+                    label = if (postersOnlyMode && !compact) stringResource(R.string.action_show_titles) else null,
+                    contentDescription = stringResource(
+                        if (postersOnlyMode) R.string.action_show_titles else R.string.action_posters_only
+                    ),
+                    testTag = "tv_toggle_posters_only_button",
+                    onClick = onTogglePostersOnly
+                )
+                TvTopNavButton(
+                    icon = Icons.Rounded.Tune,
+                    label = null,
+                    contentDescription = stringResource(R.string.action_customize_home),
+                    testTag = "tv_customize_home_button",
+                    onClick = onOpenCustomize
                 )
             }
-            TvTopNavButton(
-                icon = Icons.Rounded.LiveTv,
-                label = stringResource(R.string.nav_epg),
-                testTag = "tv_nav_epg_button",
-                onClick = onOpenEpg
-            )
-            TvTopNavButton(
-                icon = Icons.Rounded.History,
-                label = stringResource(R.string.nav_history),
-                testTag = "tv_nav_history_button",
-                onClick = onOpenHistory
-            )
-            TvTopNavButton(
-                icon = Icons.Rounded.Dns,
-                label = stringResource(R.string.nav_sources),
-                testTag = "tv_nav_sources_button",
-                onClick = onOpenSources
-            )
-            TvTopNavButton(
-                icon = Icons.Rounded.AutoAwesome,
-                label = null,
-                contentDescription = stringResource(R.string.nav_tmdb_settings),
-                testTag = "tv_nav_tmdb_settings_button",
-                onClick = onOpenTmdbSettings
-            )
-            TvTopNavButton(
-                icon = Icons.Rounded.Person,
-                label = activeProfileName,
-                testTag = "tv_nav_profiles_button",
-                onClick = onOpenProfiles
-            )
-            TvTopNavButton(
-                icon = Icons.Rounded.GridView,
-                label = if (postersOnlyMode) stringResource(R.string.action_show_titles) else null,
-                contentDescription = stringResource(
-                    if (postersOnlyMode) R.string.action_show_titles else R.string.action_posters_only
-                ),
-                testTag = "tv_toggle_posters_only_button",
-                onClick = onTogglePostersOnly
-            )
-            TvTopNavButton(
-                icon = Icons.Rounded.Tune,
-                label = null,
-                contentDescription = stringResource(R.string.action_customize_home),
-                testTag = "tv_customize_home_button",
-                onClick = onOpenCustomize
-            )
         }
     }
 }

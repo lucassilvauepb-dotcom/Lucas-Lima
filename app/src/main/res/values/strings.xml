@@ -59,6 +59,8 @@
     <string name="player_aspect_fit">Ajustar</string>
     <string name="player_aspect_fill">Preencher</string>
     <string name="player_aspect_zoom">Zoom</string>
+    <string name="player_aspect_width">Ajustar à largura</string>
+    <string name="player_aspect_height">Ajustar à altura</string>
     <string name="player_tracks_title">Faixas de Áudio e Legendas</string>
     <string name="player_audio_heading">Áudio</string>
     <string name="player_subtitles_heading">Legendas</string>
@@ -187,16 +189,20 @@
     <string name="details_trailer_unavailable">Nenhum aplicativo compatível encontrado para abrir o trailer oficial.</string>
 
     <string name="nav_tmdb_settings">TMDB</string>
-    <string name="tmdb_settings_title">TMDB e Experiência Cinema</string>
+    <string name="tmdb_settings_title">TMDB integrado</string>
     <string name="tmdb_settings_subtitle">Enriqueça pôsteres, backdrops, logotipos, elenco, sinopses e trailers oficiais sem alterar os nomes ou links originais das suas fontes IPTV.</string>
     <string name="tmdb_enable_title">Ativar integração com TMDB</string>
     <string name="tmdb_enable_desc">Atualiza metadados oficiais em segundo plano para filmes e séries disponíveis nas suas listas.</string>
     <string name="tmdb_credential_heading">Credencial da API do TMDB</string>
     <string name="tmdb_credential_hint">API Key (v3) ou Token Bearer (v4)</string>
     <string name="tmdb_credential_configured">Credencial configurada (%1$s)</string>
-    <string name="tmdb_credential_not_configured">Nenhuma credencial configurada (modo IPTV padrão)</string>
+    <string name="tmdb_credential_not_configured">TMDB aguardando configuração (IPTV continua funcionando)</string>
     <string name="tmdb_credential_save">Salvar credencial</string>
-    <string name="tmdb_credential_clear">Remover</string>
+    <string name="tmdb_credential_clear">Remover pessoal</string>
+    <string name="tmdb_native_ready">Integração nativa disponível. Uma credencial pessoal é opcional e tem prioridade sobre a credencial integrada.</string>
+    <string name="tmdb_native_setup">Use uma chave própria do TMDB uma única vez. Os metadados são carregados automaticamente, sem alterar sua lista IPTV.</string>
+    <string name="tmdb_open_api_settings">Obter chave no TMDB</string>
+    <string name="tmdb_open_api_fallback">Abra www.themoviedb.org/settings/api no celular ou computador.</string>
     <string name="tmdb_language_heading">Idioma preferido</string>
     <string name="tmdb_quality_heading">Qualidade das imagens</string>
     <string name="tmdb_quality_economy">Econômica</string>
@@ -216,4 +222,10 @@
     <string name="tmdb_cache_stats">%1$d entradas em cache • %2$d enriquecidas</string>
     <string name="tmdb_cache_cleared_msg">Somente o cache do TMDB foi limpo. Fontes IPTV, favoritos e progresso continuam intactos.</string>
     <string name="tmdb_attribution_notice">Este produto usa a API do TMDB, mas não é endossado ou certificado pelo TMDB.</string>
+    <string name="voice_search">Buscar por voz</string>
+    <string name="voice_search_unavailable">Busca por voz indisponível neste dispositivo. Use o teclado.</string>
+    <string name="player_subtitle_size">Tamanho da legenda: %1$d%%</string>
+    <string name="player_subtitle_high_contrast_on">Alto contraste: ligado</string>
+    <string name="player_subtitle_high_contrast_off">Alto contraste: desligado</string>
+    <string name="player_subtitle_unavailable">Este vídeo não oferece faixas de legenda selecionáveis.</string>
 </resources>

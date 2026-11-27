@@ -87,6 +87,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinelume.iptv.R
+import com.cinelume.iptv.ui.components.VoiceSearchButton
 import com.cinelume.iptv.data.ImagePrefetcher
 import com.cinelume.iptv.domain.model.CatalogSection
 import com.cinelume.iptv.domain.model.catalogWaitingForContent
@@ -348,6 +349,8 @@ fun MobileHomeScreen(
                                     tint = TextSecondary
                                 )
                             }
+                        } else {
+                            VoiceSearchButton(onResult = onSearchQueryChanged)
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
@@ -821,7 +824,7 @@ private fun MobileHeroCard(
                         )
                     }
                     item.genres.firstOrNull()?.let { genre ->
-                        QualityBadge(label = genre)
+                        QualityBadge(label = genre, modifier = Modifier.widthIn(max = 130.dp))
                     }
                 } else {
                     item.highestQualityInfo?.let { info ->
@@ -891,8 +894,9 @@ private fun MobileHeroCard(
                         containerColor = LumeAmber,
                         contentColor = OnLumeAmber
                     ),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     modifier = Modifier
+                        .weight(1f)
                         .minimumInteractiveComponentSize()
                         .testTag("mobile_hero_play_button")
                 ) {
@@ -909,7 +913,7 @@ private fun MobileHeroCard(
                                 item.hasContinueWatchingProgress -> R.string.action_resume
                                 else -> R.string.action_watch
                             }
-                        )
+                        ), maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -920,8 +924,9 @@ private fun MobileHeroCard(
                         containerColor = ObsidianBase.copy(alpha = 0.65f),
                         contentColor = TextPrimary
                     ),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     modifier = Modifier
+                        .weight(1f)
                         .minimumInteractiveComponentSize()
                         .testTag("mobile_hero_details_button")
                 ) {
@@ -934,6 +939,7 @@ private fun MobileHeroCard(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = stringResource(R.string.action_details),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = TextPrimary
                     )
                 }

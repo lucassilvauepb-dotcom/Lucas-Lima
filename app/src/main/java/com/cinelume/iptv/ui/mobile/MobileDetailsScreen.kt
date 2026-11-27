@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import com.cinelume.iptv.R
 import com.cinelume.iptv.domain.model.Episode
 import com.cinelume.iptv.domain.model.MediaItem
+import com.cinelume.iptv.domain.model.AudioType
 import com.cinelume.iptv.domain.model.MediaType
 import com.cinelume.iptv.domain.model.MediaVariant
 import com.cinelume.iptv.domain.model.TmdbCastMember
@@ -126,15 +127,13 @@ fun MobileDetailsScreen(
         mutableStateOf<Boolean?>(null)
     }
     val hasBothLanguages = remember(item.variants) {
-        item.variants.any { it.isDubbed } && item.variants.any { !it.isDubbed }
+        item.variants.any { it.effectiveAudioType in setOf(AudioType.DUBBED, AudioType.DUAL) } && item.variants.any { it.effectiveAudioType == AudioType.SUBTITLED }
     }
     val visibleVariants = remember(item.variants, variantLanguageFilter) {
-        item.variants.filter { variantLanguageFilter == null || it.isDubbed == variantLanguageFilter }
+        item.variants.filter { when (variantLanguageFilter) { null -> true; true -> it.effectiveAudioType in setOf(AudioType.DUBBED, AudioType.DUAL); false -> it.effectiveAudioType == AudioType.SUBTITLED } }
     }
     val selectedVariant = visibleVariants.find { it.id == selectedVariantId }
-        ?: item.variants.find { it.id == selectedVariantId }
         ?: visibleVariants.firstOrNull()
-        ?: item.defaultVariant
 
     var selectedSeasonNumber by remember(item.id) {
         mutableIntStateOf(item.activeEpisode?.seasonNumber ?: item.seasons.firstOrNull()?.number ?: 1)
@@ -460,7 +459,7 @@ fun MobileDetailsScreen(
                                         selected = selected,
                                         onClick = {
                                             variantLanguageFilter = filterValue
-                                            val matching = item.variants.filter { filterValue == null || it.isDubbed == filterValue }
+                                            val matching = item.variants.filter { when (filterValue) { null -> true; true -> it.effectiveAudioType in setOf(AudioType.DUBBED, AudioType.DUAL); false -> it.effectiveAudioType == AudioType.SUBTITLED } }
                                             if (matching.none { it.id == selectedVariantId }) {
                                                 selectedVariantId = matching.firstOrNull()?.id
                                             }
@@ -741,12 +740,12 @@ private fun MobileTechnicalInfoCard(
     item: MediaItem,
     selectedVariant: MediaVariant?
 ) {
-    val qualityInfo = selectedVariant?.qualityBadgeInfo ?: item.highestQualityInfo
-    val hdrFormat = selectedVariant?.hdrFormat?.takeIf { it.isNotBlank() } ?: item.highestHdrFormat
+    val qualityInfo = if (selectedVariant != null) selectedVariant.qualityBadgeInfo else item.highestQualityInfo
+    val hdrFormat = if (selectedVariant != null) selectedVariant.hdrFormat?.takeIf { it.isNotBlank() } else item.highestHdrFormat
     val isHdrVerified = selectedVariant?.isHdrVerified ?: (qualityInfo?.isHdrVerified == true)
     val badges = buildList {
         selectedVariant?.effectiveFormatTag?.let { add(it) }
-        val audio = selectedVariant?.effectiveAudioLabel ?: item.availableLanguagesSummary
+        val audio = if (selectedVariant != null) selectedVariant.effectiveAudioLabel else item.availableLanguagesSummary
         audio?.takeIf { it.isNotBlank() }?.let { add(it) }
         item.releaseDateIso?.takeIf { it.isNotBlank() }?.let { add(it) }
             ?: item.effectiveYear?.let { add(it.toString()) }

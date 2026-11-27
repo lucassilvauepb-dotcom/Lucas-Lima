@@ -1,5 +1,6 @@
 package com.cinelume.iptv.player
 
+import android.content.Context
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -9,6 +10,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.SubtitleView
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,6 +64,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,6 +111,7 @@ import com.cinelume.iptv.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 
 @OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CineLumePlayerScreen(
     request: PlaybackRequest,
@@ -111,22 +121,41 @@ fun CineLumePlayerScreen(
     onNextEpisode: () -> Unit,
     onSwitchChannel: (Int) -> Unit,
     onBack: () -> Unit,
-    onTelemetryVerified: (mediaId: String, variantId: String?, episodeId: String?, PlaybackVerifiedTelemetry) -> Unit = { _, _, _, _ -> }
+    onTelemetryVerified: (mediaId: String, variantId: String?, episodeId: String?, PlaybackVerifiedTelemetry) -> Unit = { _, _, _, _ -> },
+    controllerFactory: (Context) -> CineLumePlayerController = PlayerControllerFactory::create,
+    voiceSessionEnabled: Boolean = true
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val controller = remember(context) { PlayerControllerFactory.create(context) }
+    // Each playback identity owns its controller. A disposed controller must never
+    // be reused by the next episode or channel.
+    val controller = remember(context, request.mediaItemId, request.episodeId,
+        request.variantId, request.streamUrl, request.fallbackStreamUrls) {
+        controllerFactory(context)
+    }
+    val latestProgressUpdate by rememberUpdatedState(onProgressUpdate)
     val snapshot by controller.snapshot.collectAsStateWithLifecycle()
+    PlaybackVoiceSession(
+        controller = controller,
+        mediaType = request.mediaType,
+        hasNextEpisode = hasNextEpisode,
+        onNextEpisode = onNextEpisode,
+        onSwitchChannel = onSwitchChannel,
+        enabled = voiceSessionEnabled
+    )
 
     var controlsVisible by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableIntStateOf(0) }
-    var showTracksPanel by remember { mutableStateOf(false) }
+    var showTracksPanel by remember(controller) { mutableStateOf(false) }
+
+    var subtitleSize by rememberSaveable { mutableIntStateOf(100) }
+    var subtitleContrast by rememberSaveable { mutableStateOf(false) }
 
     val playPauseFocusRequester = remember { FocusRequester() }
     val retryFocusRequester = remember { FocusRequester() }
 
     // Load or reload whenever PlaybackRequest changes
-    LaunchedEffect(request.mediaItemId, request.episodeId, request.variantId, request.streamUrl) {
+    LaunchedEffect(controller) {
         controller.load(request)
         controlsVisible = true
         interactionTick++
@@ -139,13 +168,13 @@ fun CineLumePlayerScreen(
     }
 
     // Periodically synchronize playback progress and persist to repository
-    LaunchedEffect(request.mediaItemId, request.episodeId) {
+    LaunchedEffect(controller) {
         while (true) {
             delay(1_000L)
             controller.syncProgress()
             val current = controller.snapshot.value
-            if (request.mediaType != MediaType.LIVE_CHANNEL && current.positionMs > 0L) {
-                onProgressUpdate(
+            if (request.mediaType != MediaType.LIVE_CHANNEL && current.positionMs > 0L && current.durationMs > 0L) {
+                latestProgressUpdate(
                     request.mediaItemId,
                     request.episodeId,
                     current.positionMs,
@@ -172,14 +201,14 @@ fun CineLumePlayerScreen(
         }
     }
 
-    // Lifecycle & cleanup: release ExoPlayer cleanly when leaving screen
-    DisposableEffect(lifecycleOwner, controller, request) {
+    // Observe lifecycle separately from controller ownership.
+    DisposableEffect(lifecycleOwner, controller) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_PAUSE) {
                 controller.pause()
                 val current = controller.snapshot.value
-                if (request.mediaType != MediaType.LIVE_CHANNEL && current.positionMs > 0L) {
-                    onProgressUpdate(
+                if (request.mediaType != MediaType.LIVE_CHANNEL && current.positionMs > 0L && current.durationMs > 0L) {
+                    latestProgressUpdate(
                         request.mediaItemId,
                         request.episodeId,
                         current.positionMs,
@@ -191,9 +220,15 @@ fun CineLumePlayerScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    DisposableEffect(controller) {
+        onDispose {
+            controller.syncProgress()
             val current = controller.snapshot.value
-            if (request.mediaType != MediaType.LIVE_CHANNEL && current.positionMs > 0L) {
-                onProgressUpdate(
+            if (request.mediaType != MediaType.LIVE_CHANNEL && current.positionMs > 0L && current.durationMs > 0L) {
+                latestProgressUpdate(
                     request.mediaItemId,
                     request.episodeId,
                     current.positionMs,
@@ -307,6 +342,20 @@ fun CineLumePlayerScreen(
                         playerView.player = exoPlayer
                     }
                     playerView.resizeMode = snapshot.aspectRatioMode.media3ResizeMode
+                    playerView.subtitleView?.apply {
+                        setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleSize / 100f)
+                        if (subtitleContrast) {
+                            setStyle(CaptionStyleCompat(android.graphics.Color.WHITE, android.graphics.Color.BLACK,
+                                android.graphics.Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                                android.graphics.Color.BLACK, null))
+                        } else {
+                            setUserDefaultStyle()
+                        }
+                    }
+                },
+                onRelease = { playerView ->
+                    playerView.player = null
+                    playerView.keepScreenOn = false
                 }
             )
         } else {
@@ -699,12 +748,11 @@ fun CineLumePlayerScreen(
                         }
                     }
 
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
                                 onClick = {
                                     interactionTick++
@@ -750,7 +798,6 @@ fun CineLumePlayerScreen(
                                     color = TextPrimary
                                 )
                             }
-                        }
 
                         if (request.mediaType == MediaType.SERIES && hasNextEpisode) {
                             Button(
@@ -785,6 +832,10 @@ fun CineLumePlayerScreen(
                 audioTracks = snapshot.audioTracks,
                 subtitleTracks = snapshot.subtitleTracks,
                 subtitlesDisabled = snapshot.subtitlesDisabled,
+                subtitleSize = subtitleSize,
+                subtitleContrast = subtitleContrast,
+                onSubtitleSize = { subtitleSize = it.coerceIn(80, 140) },
+                onSubtitleContrast = { subtitleContrast = !subtitleContrast },
                 onSelectAudio = {
                     controller.selectAudioTrack(it)
                     showTracksPanel = false
@@ -804,6 +855,10 @@ private fun TracksSelectionOverlay(
     audioTracks: List<TrackChoice>,
     subtitleTracks: List<TrackChoice>,
     subtitlesDisabled: Boolean,
+    subtitleSize: Int,
+    subtitleContrast: Boolean,
+    onSubtitleSize: (Int) -> Unit,
+    onSubtitleContrast: () -> Unit,
     onSelectAudio: (TrackChoice) -> Unit,
     onSelectSubtitle: (TrackChoice?) -> Unit,
     onDismiss: () -> Unit
@@ -825,7 +880,7 @@ private fun TracksSelectionOverlay(
             border = BorderStroke(1.dp, CinemaOutline)
         ) {
             Column(
-                modifier = Modifier.padding(22.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
@@ -907,6 +962,17 @@ private fun TracksSelectionOverlay(
                     }
                 }
 
+                Text(stringResource(R.string.player_subtitle_size, subtitleSize), color = TextPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { onSubtitleSize(subtitleSize - 10) }, enabled = subtitleSize > 80) { Text("−") }
+                    OutlinedButton(onClick = { onSubtitleSize(subtitleSize + 10) }, enabled = subtitleSize < 140) { Text("+") }
+                }
+                OutlinedButton(onClick = onSubtitleContrast) {
+                    Text(stringResource(if (subtitleContrast) R.string.player_subtitle_high_contrast_on else R.string.player_subtitle_high_contrast_off))
+                }
+                if (subtitleTracks.isEmpty()) {
+                    Text(stringResource(R.string.player_subtitle_unavailable), color = TextSecondary)
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End

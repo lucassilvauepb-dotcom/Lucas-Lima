@@ -310,7 +310,7 @@ data class MediaItem(
     val providerCategories: List<String> = genres
 ) {
     val cinemaTitle: String
-        get() = localizedTitle?.takeIf { it.isNotBlank() } ?: title
+        get() = CatalogLabels.displayTitle(localizedTitle?.takeIf { it.isNotBlank() } ?: title)
 
     val defaultVariant: MediaVariant?
         get() = variants.firstOrNull()

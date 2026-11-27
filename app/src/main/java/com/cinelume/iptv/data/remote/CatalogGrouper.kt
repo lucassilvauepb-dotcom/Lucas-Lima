@@ -11,7 +11,6 @@ import com.cinelume.iptv.domain.model.Season
 import com.cinelume.iptv.domain.model.VideoQuality
 import java.text.Normalizer
 import java.util.Locale
-import kotlin.math.abs
 
 data class RawCatalogEntry(
     val rawTitle: String,
@@ -60,6 +59,9 @@ object CatalogGrouper {
         pattern = "(?i)(?:\\bS(\\d{1,2})\\s*E(\\d{1,3})\\b|\\bT(\\d{1,2})\\s*E(\\d{1,3})\\b|\\b(\\d{1,2})x(\\d{1,3})\\b)"
     )
     private val yearPattern = Regex("\\((19\\d{2}|20\\d{2})\\)|\\[(19\\d{2}|20\\d{2})\\]|\\b(19\\d{2}|20\\d{2})\\b")
+    private val shortLanguageTag = Regex("""(?i)\(\s*[LD]\s*\)""")
+    private val fullHdTitleTag = Regex("""(?i)\bFULL[ _-]*HD\b""")
+    private val emptyParentheses = Regex("""\(\s*\)""")
     private val tagStripRegex = Regex(
         pattern = "(?i)(?:\\[[^\\]]*\\]|\\((?:4K|UHD|FHD|QHD|HD|SD|DUB|DUBLADO|LEG|LEGENDADO|DUAL|PT-BR|HDR10\\+?|HDR|DOLBY\\s*VISION|HLG|H265|H\\.265|HEVC|X265|X264|WEB-DL|BLURAY|2160P|1440P|1080P|720P|576P|480P|360P|NAC|NACIONAL|SUB)[^)]*\\)|\\b(?:4K|UHD|2160P|FULL\\s*HD|FHD|QHD|1440P|1080P|720P|576P|480P|360P|HDTV|HD|SD|HDR10\\+|HDR10|HDR|DOLBY\\s*VISION|HLG|HEVC|H265|H\\.265|X265|X264|WEB-DL|BLURAY|DVDRIP|DUBLADO|DUB|LEGENDADO|LEG|SUBTITLED|SUB|DUAL\\s*AUDIO|DUAL\\s*ÁUDIO|DUAL|PT-BR|PORTUGUES|PORTUGUÊS|NACIONAL|NAC)\\b)"
     )
@@ -74,7 +76,7 @@ object CatalogGrouper {
     private val multiSpaceRegex = Regex("\\s+")
 
     private val uhd4kRegex = Regex("(?i)(?:^|[^A-Z0-9])(?:4K|UHD|2160P?)(?:[^A-Z0-9]|$)")
-    private val fullHdRegex = Regex("(?i)(?:^|[^A-Z0-9])(?:FHD|FULL\\s*HD|1080[PI]?)(?:[^A-Z0-9]|$)")
+    private val fullHdRegex = Regex("(?i)(?:^|[^A-Z0-9])(?:FHD|FULL[ _-]*HD|1080[PI]?)(?:[^A-Z0-9]|$)")
     private val hdRegex = Regex("(?i)(?:^|[^A-Z0-9])(?:HD|HDTV|720P?)(?:[^A-Z0-9]|$)")
     private val sdRegex = Regex("(?i)(?:^|[^A-Z0-9])(?:SD|480P?|576P?|360P?|DVDRIP)(?:[^A-Z0-9]|$)")
 
@@ -86,8 +88,8 @@ object CatalogGrouper {
 
     private val dualAudioRegex = Regex("(?i)\\bDUAL(?:\\s*[ÁA]UDIO)?\\b")
     private val nacionalAudioRegex = Regex("(?i)\\b(?:NACIONAL|NAC)\\b")
-    private val subtitledAudioRegex = Regex("(?i)(?:\\[L\\]|\\b(?:LEG|LEGENDADO|SUB|SUBTITLED)\\b)")
-    private val dubbedAudioRegex = Regex("(?i)\\b(?:DUB|DUBLADO|PT-?BR|PORTUGU[EÊ]S)\\b")
+    private val subtitledAudioRegex = Regex("""(?i)\[\s*L\s*]|\(\s*L\s*\)|\b(?:LEG|LEGENDADO|SUB|SUBTITLED)\b""")
+    private val dubbedAudioRegex = Regex("""(?i)\[\s*D\s*]|\(\s*D\s*\)|\b(?:DUB|DUBLADO|DUBBED|PT-?BR|PORTUGU[EÊ]S)\b""")
 
     private val palettePool = listOf(
         ArtPalette(Color(0xFF0E223D), Color(0xFF09111F), Color(0xFFF5A623), 1),
@@ -402,17 +404,21 @@ object CatalogGrouper {
     }
 
     fun inferMediaType(entry: RawCatalogEntry): MediaType {
-        val urlLower = entry.streamUrl.lowercase(Locale.ROOT)
+        val urlLower = entry.streamUrl.substringBefore('?').substringBefore('#').lowercase(Locale.ROOT)
+        // Explicit stream routes are stronger evidence than a provider's category label.
+        when {
+            urlLower.contains("/movie/") -> return MediaType.MOVIE
+            urlLower.contains("/series/") -> return MediaType.SERIES
+            urlLower.contains("/live/") -> return MediaType.LIVE_CHANNEL
+        }
         val groupLower = entry.groupTitle.lowercase(Locale.ROOT)
         if (episodePattern.containsMatchIn(entry.rawTitle) ||
-            urlLower.contains("/series/") ||
             groupLower.contains("serie") ||
             groupLower.contains("série")
         ) {
             return MediaType.SERIES
         }
-        if (urlLower.contains("/live/") ||
-            groupLower.contains("ao vivo") ||
+        if (groupLower.contains("ao vivo") ||
             groupLower.contains("canais") ||
             groupLower.contains("canal") ||
             groupLower.contains("esportes") ||
@@ -422,8 +428,7 @@ object CatalogGrouper {
         ) {
             return MediaType.LIVE_CHANNEL
         }
-        if (urlLower.contains("/movie/") ||
-            urlLower.contains(".mp4") ||
+        if (urlLower.contains(".mp4") ||
             urlLower.contains(".mkv") ||
             urlLower.contains(".avi") ||
             groupLower.contains("filme") ||
@@ -452,7 +457,7 @@ object CatalogGrouper {
             .replace(leadingSeparatorCleanupRegex, "")
             .replace(separatorCleanupRegex, "")
             .trim()
-        return cleaned.ifBlank { fallback }
+        return com.cinelume.iptv.domain.model.CatalogLabels.category(cleaned.ifBlank { fallback })
     }
 
     fun detectQuality(rawTitle: String, groupTitle: String = ""): VideoQuality {
@@ -494,25 +499,22 @@ object CatalogGrouper {
         groupTitle: String,
         languageHint: String?
     ): AudioProfile {
-        val combined = "$rawTitle $groupTitle ${languageHint.orEmpty()}"
-        return when {
-            dualAudioRegex.containsMatchIn(combined) ->
-                AudioProfile("Dual Áudio", true, AudioType.DUAL)
-            nacionalAudioRegex.containsMatchIn(combined) ->
-                AudioProfile("Nacional PT-BR", true, AudioType.DUBBED)
-            subtitledAudioRegex.containsMatchIn(combined) && !dubbedAudioRegex.containsMatchIn(combined) ->
+        fun marker(text: String): AudioProfile? = when {
+            dualAudioRegex.containsMatchIn(text) -> AudioProfile("Dual Áudio", true, AudioType.DUAL)
+            nacionalAudioRegex.containsMatchIn(text) -> AudioProfile("Nacional PT-BR", true, AudioType.DUBBED)
+            subtitledAudioRegex.containsMatchIn(text) && !dubbedAudioRegex.containsMatchIn(text) ->
                 AudioProfile("Legendado", false, AudioType.SUBTITLED)
-            dubbedAudioRegex.containsMatchIn(combined) ->
-                AudioProfile("Dublado PT-BR", true, AudioType.DUBBED)
-            !languageHint.isNullOrBlank() -> {
-                val hint = languageHint.trim()
-                val isPt = hint.equals("pt", ignoreCase = true) ||
-                    hint.equals("pt-br", ignoreCase = true) ||
-                    hint.equals("por", ignoreCase = true)
-                AudioProfile(hint.uppercase(Locale.ROOT), isPt, AudioType.ORIGINAL)
-            }
-            else -> AudioProfile("", false, AudioType.UNKNOWN)
+            dubbedAudioRegex.containsMatchIn(text) -> AudioProfile("Dublado PT-BR", true, AudioType.DUBBED)
+            else -> null
         }
+        marker(rawTitle)?.let { return it }
+        marker(languageHint.orEmpty())?.let { return it }
+        if (!languageHint.isNullOrBlank()) {
+            val hint = languageHint.trim()
+            val isPt = hint.lowercase(Locale.ROOT) in setOf("pt", "pt-br", "por")
+            return AudioProfile(hint.uppercase(Locale.ROOT), isPt, AudioType.ORIGINAL)
+        }
+        return marker(groupTitle) ?: AudioProfile("", false, AudioType.UNKNOWN)
     }
 
     fun detectIsDubbed(rawTitle: String, groupTitle: String = ""): Boolean =
@@ -520,7 +522,10 @@ object CatalogGrouper {
 
     fun extractMovieBaseTitle(rawTitle: String): String {
         val cleaned = rawTitle
+            .replace(shortLanguageTag, " ")
+            .replace(fullHdTitleTag, " ")
             .replace(tagStripRegex, " ")
+            .replace(emptyParentheses, " ")
             .replace(yearPattern, " ")
             .replace(multiSpaceRegex, " ")
             .trim()
@@ -601,5 +606,5 @@ object CatalogGrouper {
     private fun slugify(value: String): String = normalizeKey(value).take(32)
 
     private fun paletteFor(seedText: String): ArtPalette =
-        palettePool[abs(seedText.hashCode()) % palettePool.size]
+        palettePool[Math.floorMod(seedText.hashCode(), palettePool.size)]
 }

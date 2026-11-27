@@ -407,7 +407,8 @@ fun QualityBadge(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = if (highlighted) LumeAmber else TextPrimary,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

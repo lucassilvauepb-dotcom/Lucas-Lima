@@ -16,8 +16,8 @@ android {
     applicationId = "com.cinelume.iptv"
     minSdk = 24
     targetSdk = 36
-    versionCode = 9
-    versionName = "1.0.1-smart-catalog-hotfix"
+    versionCode = 10
+    versionName = "1.0.2-smart-catalog-unified"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

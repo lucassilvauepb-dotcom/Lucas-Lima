@@ -42,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cinelume.iptv.R
+import com.cinelume.iptv.ui.components.VoiceSearchButton
 import com.cinelume.iptv.domain.model.MediaItem
 import com.cinelume.iptv.domain.model.MediaType
 import com.cinelume.iptv.ui.components.CineLumeArtworkSurface
@@ -124,6 +125,8 @@ fun TvSearchScreen(
                             tint = TextSecondary
                         )
                     }
+                } else {
+                    VoiceSearchButton(onResult = onQueryChange)
                 }
             },
             shape = RoundedCornerShape(14.dp),

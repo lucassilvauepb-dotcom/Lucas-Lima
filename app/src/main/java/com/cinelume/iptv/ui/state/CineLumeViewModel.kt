@@ -14,10 +14,12 @@ import com.cinelume.iptv.data.tmdb.InMemoryTmdbSettingsRepository
 import com.cinelume.iptv.data.tmdb.NoOpTmdbRepository
 import com.cinelume.iptv.data.tmdb.RoomTmdbRepository
 import com.cinelume.iptv.data.tmdb.TitleNormalizer
+import com.cinelume.iptv.data.tmdb.TmdbCredentialPolicy
 import com.cinelume.iptv.data.tmdb.TmdbRepository
 import com.cinelume.iptv.data.tmdb.TmdbSettingsRepository
 import com.cinelume.iptv.domain.model.CatalogSection
 import com.cinelume.iptv.domain.model.requiredBrowseSections
+import com.cinelume.iptv.domain.model.CatalogLabels
 import com.cinelume.iptv.domain.model.CatalogSectionId
 import com.cinelume.iptv.domain.model.ChannelEpgRow
 import com.cinelume.iptv.domain.model.EpgProgram
@@ -60,9 +62,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -164,6 +168,7 @@ class CineLumeViewModel(
     private var activeSyncJob: Job? = null
     private var syncingSourceId: String? = null
     private var activeTmdbJob: Job? = null
+    private var focusedEnrichmentJob: Job? = null
     private var lastAutoSyncedSourceId: String? = null
     private var lastEnrichedSignature: String? = null
 
@@ -186,7 +191,7 @@ class CineLumeViewModel(
                     sources = sources
                 )
             }
-        }
+        }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
 
     private val activeDetailsKeyFlow = combine(
         transientState.map { (it.backStack.lastOrNull() as? CineLumeDestination.Details)?.mediaId }.distinctUntilChanged(),
@@ -280,11 +285,17 @@ class CineLumeViewModel(
                 .collect { (_, shouldEnrich, signature, _) ->
                     if (shouldEnrich && signature != lastEnrichedSignature) {
                         lastEnrichedSignature = signature
-                        triggerProgressiveTmdbEnrichment(forceRefresh = false)
+                        triggerProgressiveTmdbEnrichment(forceRefresh = false, sourceItems = repoSnapshotFlow.replayCache.lastOrNull()?.items)
                     }
                 }
         }
     }
+
+    private data class DerivedSnapshot(
+        val repo: RepoSnapshot, val prefs: DisplayPreferences, val transient: TransientUiState,
+        val tmdb: TmdbSnapshot, val state: CineLumeUiState, val itemsById: Map<String, MediaItem>
+    )
+    private var derivedSnapshot: DerivedSnapshot? = null
 
     val uiState: StateFlow<CineLumeUiState> = combine(
         repoSnapshotFlow,
@@ -293,12 +304,30 @@ class CineLumeViewModel(
         tmdbSnapshotFlow
     ) { repo, prefs, transient, tmdb ->
         val buildState = {
-            StartupMetrics.markFirstCacheEmit(
-                catalogItemCount = repo.items.size,
-                favoriteCount = repo.items.count { it.isInMyList },
-                historyCount = repo.history.size
-            )
-            transformUiState(repo, prefs, transient, tmdb)
+            val previous = derivedSnapshot
+            if (previous != null && previous.repo === repo && previous.prefs == prefs &&
+                previous.tmdb == tmdb && previous.transient.copy(
+                    heroMediaId = transient.heroMediaId,
+                    lastFocusAnchor = transient.lastFocusAnchor,
+                    focusRestoreToken = transient.focusRestoreToken
+                ) == transient) {
+                val anchor = resolveFocusAnchor(previous.state.sections, transient.lastFocusAnchor)
+                val hero = transient.heroMediaId?.let(previous.itemsById::get)
+                    ?: anchor?.itemId?.let(previous.itemsById::get)
+                    ?: previous.state.heroItem
+                previous.state.copy(heroItem = hero, lastFocusAnchor = anchor,
+                    focusRestoreToken = transient.focusRestoreToken)
+            } else {
+                StartupMetrics.markFirstCacheEmit(
+                    catalogItemCount = repo.items.size,
+                    favoriteCount = repo.items.count { it.isInMyList },
+                    historyCount = repo.history.size
+                )
+                transformUiState(repo, prefs, transient, tmdb).also { result ->
+                    derivedSnapshot = DerivedSnapshot(repo, prefs, transient, tmdb, result,
+                        result.allItems.filter { it.matchesCatalogType(result.mobileFilter) && it.matchesCatalogCategory(result.selectedCategory) }.associateBy { it.id })
+                }
+            }
         }
         val shouldOffload = repo.items.size > 30 ||
             repo.epg.size > 40 ||
@@ -328,7 +357,7 @@ class CineLumeViewModel(
             ?: repo.sources.firstOrNull()
 
         // Fast-path when TMDB is off or cache empty (preserves Stage 5 instant cold start)
-        val mergedItems = if (!tmdb.settings.tmdbEnabled || tmdb.enrichments.isEmpty()) {
+        val mergedItemsRaw = if (!tmdb.settings.tmdbEnabled || tmdb.enrichments.isEmpty()) {
             repo.items
         } else {
             repo.items.map { item ->
@@ -356,6 +385,10 @@ class CineLumeViewModel(
             }
         }
 
+        val mergedItems = mergedItemsRaw.map { item ->
+            val labels = CatalogLabels.categories(item.genres)
+            if (labels == item.genres) item else item.copy(genres = labels)
+        }
         val profileFilteredItems = if (activeProfile.isKids) {
             mergedItems.filter { it.isAllowedForKids() }
         } else {
@@ -389,19 +422,7 @@ class CineLumeViewModel(
             emptyList()
         }
 
-        val defaultAnchor = transient.lastFocusAnchor
-            ?.takeIf { anchor ->
-                sections.any { sec -> sec.id == anchor.sectionId && sec.items.any { it.id == anchor.itemId } }
-            }
-            ?: sections.firstOrNull()?.let { firstSection ->
-                firstSection.items.firstOrNull()?.let { firstItem ->
-                    FocusAnchor(
-                        sectionId = firstSection.id,
-                        itemId = firstItem.id,
-                        itemIndex = 0
-                    )
-                }
-            }
+        val defaultAnchor = resolveFocusAnchor(sections, transient.lastFocusAnchor)
 
         val resolvedHero = transient.heroMediaId?.let { id -> browseItems.find { it.id == id } }
             ?: defaultAnchor?.let { anchor -> browseItems.find { it.id == anchor.itemId } }
@@ -483,6 +504,13 @@ class CineLumeViewModel(
         )
     }
 
+    private fun resolveFocusAnchor(sections: List<CatalogSection>, requested: FocusAnchor?): FocusAnchor? =
+        requested?.takeIf { anchor -> sections.any { sec ->
+            sec.id == anchor.sectionId && sec.items.any { it.id == anchor.itemId }
+        } } ?: sections.firstOrNull()?.let { section ->
+            section.items.firstOrNull()?.let { FocusAnchor(section.id, it.id, 0) }
+        }
+
     // --- Onboarding ---
 
     fun exploreDemoFromOnboarding() {
@@ -522,8 +550,10 @@ class CineLumeViewModel(
                 )
             )
         }
+        focusedEnrichmentJob?.cancel()
         if (item.mediaType != MediaType.LIVE_CHANNEL && !item.isTmdbEnriched) {
-            viewModelScope.launch {
+            focusedEnrichmentJob = viewModelScope.launch {
+                kotlinx.coroutines.delay(350)
                 tmdbRepository.enrichItemIfNeeded(item, forceRefresh = false)
             }
         }
@@ -953,8 +983,13 @@ class CineLumeViewModel(
     }
 
     fun saveTmdbCredential(rawCredential: String) {
+        val normalized = TmdbCredentialPolicy.normalize(rawCredential)
+        if (normalized.isBlank()) {
+            transientState.update { it.copy(tmdbDiagnostic = null, tmdbStatusMessage = "Informe uma chave ou token TMDB válido.") }
+            return
+        }
         viewModelScope.launch {
-            tmdbSettingsRepository.setCredential(rawCredential)
+            tmdbSettingsRepository.setCredential(normalized)
             lastEnrichedSignature = null
             transientState.update {
                 it.copy(
@@ -973,11 +1008,15 @@ class CineLumeViewModel(
             activeTmdbJob?.cancel()
             tmdbRepository.cancelOngoingEnrichment()
             tmdbSettingsRepository.clearCredential()
+            lastEnrichedSignature = null
             transientState.update {
                 it.copy(
                     tmdbDiagnostic = null,
-                    tmdbStatusMessage = "Credencial TMDB removida."
+                    tmdbStatusMessage = "Credencial pessoal removida. A integrada, se disponível, continua ativa."
                 )
+            }
+            if (tmdbSettingsRepository.settings.first().hasCredential) {
+                triggerProgressiveTmdbEnrichment(forceRefresh = false)
             }
         }
     }
@@ -1048,8 +1087,8 @@ class CineLumeViewModel(
         }
     }
 
-    private fun triggerProgressiveTmdbEnrichment(forceRefresh: Boolean) {
-        val itemsSnapshot = uiState.value.allItems
+    private fun triggerProgressiveTmdbEnrichment(forceRefresh: Boolean, sourceItems: List<MediaItem>? = null) {
+        val itemsSnapshot = sourceItems ?: uiState.value.allItems
         if (itemsSnapshot.isEmpty()) return
         activeTmdbJob?.cancel()
         activeTmdbJob = viewModelScope.launch {
@@ -1058,7 +1097,7 @@ class CineLumeViewModel(
                 // Prioritize hero + personal items first, then general catalog progressively
                 val hero = uiState.value.heroItem
                 val ordered = buildList {
-                    if (hero != null) add(hero)
+                    if (hero != null && itemsSnapshot.any { it.id == hero.id }) add(hero)
                     addAll(itemsSnapshot.filter { it.hasContinueWatchingProgress || it.isInMyList })
                     addAll(itemsSnapshot)
                 }.distinctBy { it.id }
@@ -1178,7 +1217,10 @@ class CineLumeViewModel(
                     val variant = selectedVariant ?: item.defaultVariant ?: return null
                     val fallbacks = buildFallbackUrls(
                         primaryUrl = variant.streamUrl,
-                        alternateUrls = item.variants.map { it.streamUrl }
+                        alternateUrls = item.variants.filter {
+                            selectedVariant == null || (it.quality == variant.quality &&
+                                it.isDubbed == variant.isDubbed && it.audioLabel == variant.audioLabel)
+                        }.map { it.streamUrl }
                     )
                     val fallbackHeaders = item.variants
                         .filter { it.streamUrl in fallbacks && it.httpHeaders.isNotEmpty() }
@@ -1407,7 +1449,7 @@ class CineLumeViewModel(
             val genreLabels = linkedMapOf<String, String>()
             vod.forEach { item ->
                 item.genres.forEach { rawGenre ->
-                    val genre = rawGenre.trim()
+                    val genre = CatalogLabels.category(rawGenre)
                     if (genre.isNotEmpty()) {
                         val key = catalogKey(genre)
                         genreLabels.putIfAbsent(key, categoryDisplayName(genre))
