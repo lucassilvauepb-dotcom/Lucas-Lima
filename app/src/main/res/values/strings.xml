@@ -59,6 +59,8 @@
     <string name="player_aspect_fit">Ajustar</string>
     <string name="player_aspect_fill">Preencher</string>
     <string name="player_aspect_zoom">Zoom</string>
+    <string name="player_aspect_width">Ajustar à largura</string>
+    <string name="player_aspect_height">Ajustar à altura</string>
     <string name="player_tracks_title">Faixas de Áudio e Legendas</string>
     <string name="player_audio_heading">Áudio</string>
     <string name="player_subtitles_heading">Legendas</string>
@@ -214,4 +216,8 @@
     <string name="tmdb_attribution_notice">Este produto usa a API do TMDB, mas não é endossado ou certificado pelo TMDB.</string>
     <string name="voice_search">Buscar por voz</string>
     <string name="voice_search_unavailable">Busca por voz indisponível neste dispositivo. Use o teclado.</string>
+    <string name="player_subtitle_size">Tamanho da legenda: %1$d%%</string>
+    <string name="player_subtitle_high_contrast_on">Alto contraste: ligado</string>
+    <string name="player_subtitle_high_contrast_off">Alto contraste: desligado</string>
+    <string name="player_subtitle_unavailable">Este vídeo não oferece faixas de legenda selecionáveis.</string>
 </resources>

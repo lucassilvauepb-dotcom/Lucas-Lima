@@ -51,6 +51,10 @@ object CatalogGrouper {
         pattern = "(?i)(?:\\bS(\\d{1,2})\\s*E(\\d{1,3})\\b|\\bT(\\d{1,2})\\s*E(\\d{1,3})\\b|\\b(\\d{1,2})x(\\d{1,3})\\b)"
     )
     private val yearPattern = Regex("\\((19\\d{2}|20\\d{2})\\)|\\[(19\\d{2}|20\\d{2})\\]|\\b(19\\d{2}|20\\d{2})\\b")
+    private val explicitYearPattern = Regex("""[\[(](19\d{2}|20\d{2})[\])]""")
+    private val shortLanguageTag = Regex("""(?i)\(\s*[LD]\s*\)""")
+    private val fullHdTitleTag = Regex("""(?i)\bFULL[ _-]*HD\b""")
+    private val emptyParentheses = Regex("""\(\s*\)""")
     private val tagStripRegex = Regex(
         pattern = "(?i)(?:\\[[^\\]]*\\]|\\((?:4K|UHD|FHD|HD|SD|DUB|DUBLADO|LEG|LEGENDADO|DUAL|PT-BR|HDR|H265|H\\.265|HEVC|X265|X264|WEB-DL|BLURAY|1080P|2160P|720P|480P|NAC|NACIONAL|SUB)[^)]*\\)|\\b(?:4K|UHD|2160P|FULL\\s*HD|FHD|1080P|720P|480P|HD|SD|HDR10|HDR|DOLBY\\s*VISION|HEVC|H265|H\\.265|X265|X264|WEB-DL|BLURAY|DUBLADO|DUB|LEGENDADO|LEG|SUB|DUAL\\s*AUDIO|DUAL\\s*ÁUDIO|DUAL|PT-BR|PORTUGUES|PORTUGUÊS|NACIONAL|NAC)\\b)"
     )
@@ -154,12 +158,26 @@ object CatalogGrouper {
             movieBuckets.entries.toList()
         }
 
-        val movies = sortedMovieBuckets.mapIndexed { idx, (key, grouped) ->
+        // Preserve the position/key of ordinary groups. Only split titles with conflicting
+        // explicit release years, so remakes do not become alternate playback URLs.
+        val extraYearBuckets = mutableListOf<Pair<String, List<RawCatalogEntry>>>()
+        val primaryBuckets = sortedMovieBuckets.map { (key, entries) ->
+            fun knownYear(entry: RawCatalogEntry): Int? = entry.year?.takeIf { it in 1900..2099 }
+                ?: explicitYearPattern.find(entry.rawTitle)?.groupValues?.get(1)?.toIntOrNull()
+            val years = entries.mapNotNull(::knownYear).distinct()
+            if (years.size <= 1) key to entries
+            else {
+                val byYear = entries.groupBy(::knownYear).entries.toList()
+                byYear.drop(1).forEach { (year, group) -> extraYearBuckets += "${key}_year_${year ?: "unknown"}" to group }
+                key to byYear.first().value
+            }
+        }
+        val movies = (primaryBuckets + extraYearBuckets).mapIndexed { idx, (key, grouped) ->
             val primary = grouped.first()
             val cleanTitle = extractMovieBaseTitle(primary.rawTitle)
             val id = "${sourceId}_movie_${key.take(40)}_$idx"
             val variants = grouped.mapIndexed { vIdx, entry ->
-                val quality = detectQuality("${entry.rawTitle} ${entry.groupTitle}")
+                val quality = qualityMarker(entry.rawTitle) ?: detectQuality(entry.groupTitle)
                 val audioProfile = detectAudioProfile(entry.rawTitle, entry.groupTitle, entry.languageHint)
                 MediaVariant(
                     id = "${id}_v$vIdx",
@@ -356,38 +374,42 @@ object CatalogGrouper {
         return com.cinelume.iptv.domain.model.CatalogLabels.category(cleaned.ifBlank { fallback })
     }
 
-    fun detectQuality(rawTitle: String): VideoQuality {
-        val upper = rawTitle.uppercase(Locale.ROOT)
-        return when {
-            upper.contains("4K") || upper.contains("UHD") || upper.contains("2160") -> VideoQuality.UHD_4K
-            upper.contains("FHD") || upper.contains("FULL HD") || upper.contains("1080") -> VideoQuality.FULL_HD
-            else -> VideoQuality.HD
-        }
+    private val uhdMarker = Regex("""(?i)(?<![\p{L}\p{N}])(?:4K|UHD|2160P?)(?![\p{L}\p{N}])""")
+    private val fullHdMarker = Regex("""(?i)(?<![\p{L}\p{N}])(?:FHD|FULL[ _-]*HD|1080P?)(?![\p{L}\p{N}])""")
+    private val hdMarker = Regex("""(?i)(?<![\p{L}\p{N}])(?:HD|720P?|SD|480P?)(?![\p{L}\p{N}])""")
+    private fun qualityMarker(raw: String): VideoQuality? = when {
+        uhdMarker.containsMatchIn(raw) -> VideoQuality.UHD_4K
+        fullHdMarker.containsMatchIn(raw) -> VideoQuality.FULL_HD
+        hdMarker.containsMatchIn(raw) -> VideoQuality.HD
+        else -> null
     }
+    fun detectQuality(rawTitle: String): VideoQuality = qualityMarker(rawTitle) ?: VideoQuality.HD
 
     private data class AudioProfile(val label: String, val isDubbed: Boolean)
-
-    private fun detectAudioProfile(
-        rawTitle: String,
-        groupTitle: String,
-        languageHint: String?
-    ): AudioProfile {
-        val combined = "$rawTitle $groupTitle ${languageHint.orEmpty()}".uppercase(Locale.ROOT)
-        return when {
-            combined.contains("DUAL") -> AudioProfile("Dual Áudio", true)
-            combined.contains("NACIONAL") || combined.contains("NAC") -> AudioProfile("Nacional PT-BR", true)
-            (combined.contains("LEG") || combined.contains("LEGENDADO") || combined.contains("SUB")) &&
-                !combined.contains("DUB") -> AudioProfile("Legendado", false)
-            else -> AudioProfile("Dublado PT-BR", true)
-        }
+    private val dualMarker = Regex("""(?i)\bDUAL(?:[ _-]*[AÁ]UDIO)?\b""")
+    private val nationalMarker = Regex("""(?i)\b(?:NACIONAL|NAC)\b""")
+    private val subtitledMarker = Regex("""(?i)\b(?:LEGENDADO|LEG|SUB|SUBTITLED)\b|\[\s*L\s*]|\(\s*L\s*\)""")
+    private val dubbedMarker = Regex("""(?i)\b(?:DUBLADO|DUB|DUBBED)\b|\[\s*D\s*]|\(\s*D\s*\)""")
+    private fun audioMarker(raw: String): AudioProfile? = when {
+        dualMarker.containsMatchIn(raw) -> AudioProfile("Dual Áudio", true)
+        nationalMarker.containsMatchIn(raw) -> AudioProfile("Nacional PT-BR", true)
+        subtitledMarker.containsMatchIn(raw) && !dubbedMarker.containsMatchIn(raw) -> AudioProfile("Legendado", false)
+        dubbedMarker.containsMatchIn(raw) -> AudioProfile("Dublado PT-BR", true)
+        else -> null
     }
+    private fun detectAudioProfile(rawTitle: String, groupTitle: String, languageHint: String?): AudioProfile =
+        audioMarker(rawTitle) ?: audioMarker(languageHint.orEmpty()) ?: audioMarker(groupTitle)
+        ?: AudioProfile("Dublado PT-BR", true)
 
     fun detectIsDubbed(rawTitle: String, groupTitle: String = ""): Boolean =
         detectAudioProfile(rawTitle, groupTitle, null).isDubbed
 
     fun extractMovieBaseTitle(rawTitle: String): String {
         val cleaned = rawTitle
+            .replace(shortLanguageTag, " ")
+            .replace(fullHdTitleTag, " ")
             .replace(tagStripRegex, " ")
+            .replace(emptyParentheses, " ")
             .replace(yearPattern, " ")
             .replace(multiSpaceRegex, " ")
             .trim()

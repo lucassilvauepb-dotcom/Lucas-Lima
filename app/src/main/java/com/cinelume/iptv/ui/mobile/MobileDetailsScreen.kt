@@ -128,9 +128,7 @@ fun MobileDetailsScreen(
         item.variants.filter { variantLanguageFilter == null || it.isDubbed == variantLanguageFilter }
     }
     val selectedVariant = visibleVariants.find { it.id == selectedVariantId }
-        ?: item.variants.find { it.id == selectedVariantId }
         ?: visibleVariants.firstOrNull()
-        ?: item.defaultVariant
 
     var selectedSeasonNumber by remember(item.id) {
         mutableIntStateOf(item.activeEpisode?.seasonNumber ?: item.seasons.firstOrNull()?.number ?: 1)

@@ -1193,7 +1193,10 @@ class CineLumeViewModel(
                     val variant = selectedVariant ?: item.defaultVariant ?: return null
                     val fallbacks = buildFallbackUrls(
                         primaryUrl = variant.streamUrl,
-                        alternateUrls = item.variants.map { it.streamUrl }
+                        alternateUrls = item.variants.filter {
+                            selectedVariant == null || (it.quality == variant.quality &&
+                                it.isDubbed == variant.isDubbed && it.audioLabel == variant.audioLabel)
+                        }.map { it.streamUrl }
                     )
                     PlaybackRequest(
                         mediaItemId = item.id,

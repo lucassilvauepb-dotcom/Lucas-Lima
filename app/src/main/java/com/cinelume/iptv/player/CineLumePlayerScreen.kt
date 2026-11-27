@@ -10,6 +10,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.SubtitleView
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,6 +105,7 @@ import com.cinelume.iptv.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 
 @OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CineLumePlayerScreen(
     request: PlaybackRequest,
@@ -132,6 +140,9 @@ fun CineLumePlayerScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableIntStateOf(0) }
     var showTracksPanel by remember(controller) { mutableStateOf(false) }
+
+    var subtitleSize by rememberSaveable { mutableIntStateOf(100) }
+    var subtitleContrast by rememberSaveable { mutableStateOf(false) }
 
     val playPauseFocusRequester = remember { FocusRequester() }
     val retryFocusRequester = remember { FocusRequester() }
@@ -318,6 +329,16 @@ fun CineLumePlayerScreen(
                         playerView.player = exoPlayer
                     }
                     playerView.resizeMode = snapshot.aspectRatioMode.media3ResizeMode
+                    playerView.subtitleView?.apply {
+                        setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleSize / 100f)
+                        if (subtitleContrast) {
+                            setStyle(CaptionStyleCompat(android.graphics.Color.WHITE, android.graphics.Color.BLACK,
+                                android.graphics.Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                                android.graphics.Color.BLACK, null))
+                        } else {
+                            setUserDefaultStyle()
+                        }
+                    }
                 },
                 onRelease = { playerView ->
                     playerView.player = null
@@ -664,12 +685,11 @@ fun CineLumePlayerScreen(
                         }
                     }
 
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
                                 onClick = {
                                     interactionTick++
@@ -715,7 +735,6 @@ fun CineLumePlayerScreen(
                                     color = TextPrimary
                                 )
                             }
-                        }
 
                         if (request.mediaType == MediaType.SERIES && hasNextEpisode) {
                             Button(
@@ -750,6 +769,10 @@ fun CineLumePlayerScreen(
                 audioTracks = snapshot.audioTracks,
                 subtitleTracks = snapshot.subtitleTracks,
                 subtitlesDisabled = snapshot.subtitlesDisabled,
+                subtitleSize = subtitleSize,
+                subtitleContrast = subtitleContrast,
+                onSubtitleSize = { subtitleSize = it.coerceIn(80, 140) },
+                onSubtitleContrast = { subtitleContrast = !subtitleContrast },
                 onSelectAudio = {
                     controller.selectAudioTrack(it)
                     showTracksPanel = false
@@ -769,6 +792,10 @@ private fun TracksSelectionOverlay(
     audioTracks: List<TrackChoice>,
     subtitleTracks: List<TrackChoice>,
     subtitlesDisabled: Boolean,
+    subtitleSize: Int,
+    subtitleContrast: Boolean,
+    onSubtitleSize: (Int) -> Unit,
+    onSubtitleContrast: () -> Unit,
     onSelectAudio: (TrackChoice) -> Unit,
     onSelectSubtitle: (TrackChoice?) -> Unit,
     onDismiss: () -> Unit
@@ -790,7 +817,7 @@ private fun TracksSelectionOverlay(
             border = BorderStroke(1.dp, CinemaOutline)
         ) {
             Column(
-                modifier = Modifier.padding(22.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
@@ -872,6 +899,17 @@ private fun TracksSelectionOverlay(
                     }
                 }
 
+                Text(stringResource(R.string.player_subtitle_size, subtitleSize), color = TextPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { onSubtitleSize(subtitleSize - 10) }, enabled = subtitleSize > 80) { Text("−") }
+                    OutlinedButton(onClick = { onSubtitleSize(subtitleSize + 10) }, enabled = subtitleSize < 140) { Text("+") }
+                }
+                OutlinedButton(onClick = onSubtitleContrast) {
+                    Text(stringResource(if (subtitleContrast) R.string.player_subtitle_high_contrast_on else R.string.player_subtitle_high_contrast_off))
+                }
+                if (subtitleTracks.isEmpty()) {
+                    Text(stringResource(R.string.player_subtitle_unavailable), color = TextSecondary)
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End

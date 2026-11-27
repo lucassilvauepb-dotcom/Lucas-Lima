@@ -31,12 +31,16 @@ enum class AspectRatioMode(
 ) {
     FIT(R.string.player_aspect_fit, AspectRatioFrameLayout.RESIZE_MODE_FIT),
     FILL(R.string.player_aspect_fill, AspectRatioFrameLayout.RESIZE_MODE_FILL),
-    ZOOM(R.string.player_aspect_zoom, AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
+    ZOOM(R.string.player_aspect_zoom, AspectRatioFrameLayout.RESIZE_MODE_ZOOM),
+    WIDTH(R.string.player_aspect_width, AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH),
+    HEIGHT(R.string.player_aspect_height, AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT);
 
     fun next(): AspectRatioMode = when (this) {
         FIT -> FILL
         FILL -> ZOOM
-        ZOOM -> FIT
+        ZOOM -> WIDTH
+        WIDTH -> HEIGHT
+        HEIGHT -> FIT
     }
 }
 
