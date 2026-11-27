@@ -211,6 +211,7 @@ fun CineLumeApp(
                                     onOpenProfiles = { viewModel.openDestination(CineLumeDestination.Profiles) },
                                     onOpenTmdbSettings = { viewModel.openDestination(CineLumeDestination.TmdbSettings) },
                                     onSelectCategory = viewModel::selectCategory,
+                                    onFilterSelected = viewModel::onMobileFilterSelected,
                                     onRefreshActiveSource = viewModel::refreshActiveSource,
                                     onLoadMoreInSection = viewModel::loadMoreInSection
                                 )

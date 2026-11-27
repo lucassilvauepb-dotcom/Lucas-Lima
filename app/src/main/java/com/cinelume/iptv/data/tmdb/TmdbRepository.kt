@@ -539,7 +539,7 @@ class RoomTmdbRepository(
             }
 
             val formattedVote = enrichment.voteAverage?.let { String.format(Locale.US, "%.1f", it) }
-            val mergedGenres = if (enrichment.genres.isNotEmpty()) enrichment.genres else item.genres
+            val mergedGenres = com.cinelume.iptv.domain.model.CatalogLabels.categories(item.genres + enrichment.genres)
 
             return item.copy(
                 // Original IPTV item.title, variants, and streamUrls are strictly preserved!

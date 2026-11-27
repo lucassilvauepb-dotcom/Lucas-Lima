@@ -139,7 +139,7 @@ fun MobileHomeScreen(
     val context = LocalContext.current
     val cardFocusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
     val isDemoSource = uiState.activeSource == null || uiState.activeSource.type == SourceType.DEMO
-    val showCategoryStrip = uiState.availableCategories.size > 1 && (!isDemoSource || uiState.selectedCategory != null)
+    val showCategoryStrip = uiState.availableCategories.isNotEmpty() && (!isDemoSource || uiState.selectedCategory != null)
 
     LaunchedEffect(
         uiState.heroItem?.id,
@@ -794,21 +794,15 @@ private fun MobileHeroCard(
                         )
                     }
                     item.genres.firstOrNull()?.let { genre ->
-                        QualityBadge(label = genre)
+                        QualityBadge(label = genre, modifier = Modifier.widthIn(max = 130.dp))
                     }
                 } else {
                     QualityBadge(label = item.highestQualityLabel, highlighted = true)
                     QualityBadge(label = item.year.toString())
-                    if (item.durationMinutes > 0) {
-                        QualityBadge(label = formatMobileRuntime(item.durationMinutes))
-                    }
                     item.rating?.takeIf { it.isNotBlank() }?.let { score ->
                         QualityBadge(label = "★ $score", highlighted = true)
                     }
                     QualityBadge(label = item.maturityRating)
-                    if (item.mediaType == MediaType.SERIES && item.seasons.isNotEmpty()) {
-                        QualityBadge(label = "${item.seasons.size} Temp.")
-                    }
                 }
             }
 
@@ -852,8 +846,9 @@ private fun MobileHeroCard(
                         containerColor = LumeAmber,
                         contentColor = OnLumeAmber
                     ),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     modifier = Modifier
+                        .weight(1f)
                         .minimumInteractiveComponentSize()
                         .testTag("mobile_hero_play_button")
                 ) {
@@ -870,7 +865,7 @@ private fun MobileHeroCard(
                                 item.hasContinueWatchingProgress -> R.string.action_resume
                                 else -> R.string.action_watch
                             }
-                        )
+                        ), maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -881,8 +876,9 @@ private fun MobileHeroCard(
                         containerColor = ObsidianBase.copy(alpha = 0.65f),
                         contentColor = TextPrimary
                     ),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     modifier = Modifier
+                        .weight(1f)
                         .minimumInteractiveComponentSize()
                         .testTag("mobile_hero_details_button")
                 ) {
@@ -895,6 +891,7 @@ private fun MobileHeroCard(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = stringResource(R.string.action_details),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = TextPrimary
                     )
                 }

@@ -10,7 +10,6 @@ import com.cinelume.iptv.domain.model.Season
 import com.cinelume.iptv.domain.model.VideoQuality
 import java.text.Normalizer
 import java.util.Locale
-import kotlin.math.abs
 
 data class RawCatalogEntry(
     val rawTitle: String,
@@ -301,17 +300,21 @@ object CatalogGrouper {
     }
 
     fun inferMediaType(entry: RawCatalogEntry): MediaType {
-        val urlLower = entry.streamUrl.lowercase(Locale.ROOT)
+        val urlLower = entry.streamUrl.substringBefore('?').substringBefore('#').lowercase(Locale.ROOT)
+        // Explicit stream routes are stronger evidence than a provider's category label.
+        when {
+            urlLower.contains("/movie/") -> return MediaType.MOVIE
+            urlLower.contains("/series/") -> return MediaType.SERIES
+            urlLower.contains("/live/") -> return MediaType.LIVE_CHANNEL
+        }
         val groupLower = entry.groupTitle.lowercase(Locale.ROOT)
         if (episodePattern.containsMatchIn(entry.rawTitle) ||
-            urlLower.contains("/series/") ||
             groupLower.contains("serie") ||
             groupLower.contains("série")
         ) {
             return MediaType.SERIES
         }
-        if (urlLower.contains("/live/") ||
-            groupLower.contains("ao vivo") ||
+        if (groupLower.contains("ao vivo") ||
             groupLower.contains("canais") ||
             groupLower.contains("canal") ||
             groupLower.contains("esportes") ||
@@ -321,8 +324,7 @@ object CatalogGrouper {
         ) {
             return MediaType.LIVE_CHANNEL
         }
-        if (urlLower.contains("/movie/") ||
-            urlLower.contains(".mp4") ||
+        if (urlLower.contains(".mp4") ||
             urlLower.contains(".mkv") ||
             urlLower.contains(".avi") ||
             groupLower.contains("filme") ||
@@ -351,7 +353,7 @@ object CatalogGrouper {
             .replace(leadingSeparatorCleanupRegex, "")
             .replace(separatorCleanupRegex, "")
             .trim()
-        return cleaned.ifBlank { fallback }
+        return com.cinelume.iptv.domain.model.CatalogLabels.category(cleaned.ifBlank { fallback })
     }
 
     fun detectQuality(rawTitle: String): VideoQuality {
@@ -463,5 +465,5 @@ object CatalogGrouper {
     private fun slugify(value: String): String = normalizeKey(value).take(32)
 
     private fun paletteFor(seedText: String): ArtPalette =
-        palettePool[abs(seedText.hashCode()) % palettePool.size]
+        palettePool[Math.floorMod(seedText.hashCode(), palettePool.size)]
 }

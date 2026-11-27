@@ -18,16 +18,10 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import com.cinelume.iptv.R
 import com.cinelume.iptv.domain.model.PlaybackRequest
 import com.cinelume.iptv.domain.model.MediaType
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import java.util.Locale
 
 @OptIn(UnstableApi::class)
@@ -125,13 +119,13 @@ class Media3PlayerController(
 
     private var lastRequest: PlaybackRequest? = null
     private var attemptPlanner: PlaybackAttemptPlanner? = null
-    private val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var preflightJob: Job? = null
     private var released = false
     private var wantsPlayback = true
+    private var hasReachedReady = false
 
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) hasReachedReady = true
             val status = when (playbackState) {
                 Player.STATE_IDLE -> PlaybackStatus.Loading
                 Player.STATE_BUFFERING -> PlaybackStatus.Buffering
@@ -166,7 +160,8 @@ class Media3PlayerController(
             val isAccessDenied = CineLumeMediaSourceConfig.isHttpForbiddenOrUnauthorized(error)
             when (val nextAction = planner?.onFailure(isAccessDenied)) {
                 is PlaybackAttemptPlanner.NextAction.Retry -> {
-                    val resumePos = player.currentPosition.coerceAtLeast(lastRequest?.startPositionMs ?: 0L)
+                    val resumePos = if (hasReachedReady) player.currentPosition.coerceAtLeast(0L)
+                        else lastRequest?.startPositionMs ?: 0L
                     prepareCandidate(
                         url = nextAction.url,
                         useBrowserUa = nextAction.useBrowserUserAgent,
@@ -193,8 +188,8 @@ class Media3PlayerController(
 
     override fun load(request: PlaybackRequest) {
         if (released) return
-        preflightJob?.cancel()
         wantsPlayback = true
+        hasReachedReady = false
         attemptPlanner = null
         player.stop()
         player.clearMediaItems()
@@ -216,33 +211,11 @@ class Media3PlayerController(
             )
         }
         val startPos = request.startPositionMs.coerceAtLeast(0L)
-        preflightJob = controllerScope.launch {
-            val defaultUa = CineLumeMediaSourceConfig.defaultMedia3UserAgent(appContext)
-            when (val resolution = StreamUrlProber.resolvePlayableAttempt(planner, defaultUa)) {
-                is StreamUrlProber.ProbeResolution.Ready -> {
-                    prepareCandidate(
-                        url = resolution.url,
-                        useBrowserUa = resolution.useBrowserUserAgent,
-                        startPositionMs = startPos
-                    )
-                }
-                is StreamUrlProber.ProbeResolution.Failed -> {
-                    val detail = when (resolution.httpCode) {
-                        401 -> "Autenticação recusada (HTTP 401)"
-                        403 -> "Acesso recusado pelo servidor (HTTP 403)"
-                        404, 410 -> "Stream não encontrado (HTTP ${resolution.httpCode})"
-                        in 500..599 -> "Servidor de mídia indisponível (HTTP ${resolution.httpCode})"
-                        else -> "Stream indisponível no momento"
-                    }
-                    _snapshot.update {
-                        it.copy(
-                            status = PlaybackStatus.Error(detail),
-                            isPlaying = false
-                        )
-                    }
-                }
-            }
+        if (planner.currentUrl.isBlank()) {
+            _snapshot.update { it.copy(status = PlaybackStatus.Error("Endereço de reprodução indisponível")) }
+            return
         }
+        prepareCandidate(planner.currentUrl, useBrowserUa = false, startPositionMs = startPos)
     }
 
     private fun prepareCandidate(
@@ -353,8 +326,6 @@ class Media3PlayerController(
     override fun release() {
         if (released) return
         released = true
-        preflightJob?.cancel()
-        controllerScope.cancel()
         player.removeListener(listener)
         player.release()
     }
