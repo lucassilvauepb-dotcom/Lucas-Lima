@@ -6,6 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -50,6 +54,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
@@ -89,6 +94,7 @@ import com.cinelume.iptv.ui.theme.TextMuted
 import com.cinelume.iptv.ui.theme.TextPrimary
 import com.cinelume.iptv.ui.theme.TextSecondary
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TvDetailsScreen(
     item: MediaItem,
@@ -136,7 +142,7 @@ fun TvDetailsScreen(
             selectedSeasonNumber = item.activeEpisode?.seasonNumber ?: item.seasons.first().number
         }
     }
-    LaunchedEffect(item.id, selectedSeasonNumber) {
+    LaunchedEffect(item.id, selectedSeasonNumber, item.seasons.isNotEmpty()) {
         if (item.mediaType == MediaType.SERIES && item.seasons.isNotEmpty()) {
             onSeasonSelected(selectedSeasonNumber)
         }
@@ -196,8 +202,8 @@ fun TvDetailsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("tv_details_list"),
-            contentPadding = PaddingValues(horizontal = 44.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(start = 44.dp, end = 44.dp, top = 20.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 Row(
@@ -226,9 +232,10 @@ fun TvDetailsScreen(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             if (item.mediaType == MediaType.LIVE_CHANNEL) {
                                 LiveBadge()
@@ -315,7 +322,11 @@ fun TvDetailsScreen(
 
                         Spacer(modifier = Modifier.height(6.dp))
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Button(
                                 onClick = {
                                     when (item.mediaType) {
@@ -330,6 +341,7 @@ fun TvDetailsScreen(
                                     focusedContainerColor = LumeAmberBright,
                                     focusedContentColor = OnLumeAmber
                                 ),
+                                scale = ButtonDefaults.scale(focusedScale = 1.025f),
                                 glow = ButtonDefaults.glow(
                                     focusedGlow = Glow(LumeAmber.copy(alpha = 0.45f), 14.dp)
                                 ),
@@ -452,10 +464,10 @@ fun TvDetailsScreen(
             if (item.mediaType == MediaType.MOVIE && item.variants.isNotEmpty()) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
                                 text = stringResource(R.string.details_versions_heading),
@@ -477,7 +489,11 @@ fun TvDetailsScreen(
                                 Triple(true, stringResource(R.string.details_language_dubbed), "variant_lang_dubbed"),
                                 Triple(false, stringResource(R.string.details_language_subtitled), "variant_lang_subtitled")
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 langOptions.forEach { (filterValue, label, tag) ->
                                     val isSelected = variantLanguageFilter == filterValue
                                     OutlinedButton(
@@ -513,7 +529,8 @@ fun TvDetailsScreen(
 
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(vertical = 8.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             items(visibleVariants, key = { it.id }) { variant ->
                                 val isSelected = variant.id == selectedVariant?.id
@@ -621,52 +638,73 @@ fun TvDetailsScreen(
                             style = MaterialTheme.typography.titleLarge,
                             color = TextPrimary
                         )
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(vertical = 4.dp)
-                        ) {
-                            items(item.seasons, key = { it.number }) { season ->
-                                val isSelected = season.number == activeSeason?.number
-                                OutlinedButton(
-                                    onClick = {
-                                        selectedSeasonNumber = season.number
-                                        onSeasonSelected(season.number)
-                                    },
-                                    border = OutlinedButtonDefaults.border(
-                                        border = Border(
-                                            BorderStroke(
-                                                width = if (isSelected) 2.dp else 1.dp,
-                                                color = if (isSelected) LumeAmber else CinemaOutline
-                                            )
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val metrics = tvDetailsRailMetrics(maxWidth.value, 148f, 6, 12f, 12f)
+                            val tabWidth = metrics.itemWidth.dp
+                            val selectedIndex = item.seasons.indexOfFirst { it.number == selectedSeasonNumber }.coerceAtLeast(0)
+                            val seasonState = rememberLazyListState(
+                                initialFirstVisibleItemIndex = (selectedIndex / metrics.columns) * metrics.columns
+                            )
+                            LazyRow(
+                                state = seasonState,
+                                modifier = Modifier.fillMaxWidth().testTag("details_season_row"),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                items(item.seasons, key = { it.number }) { season ->
+                                    val isSelected = season.number == activeSeason?.number
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (selectedSeasonNumber == season.number) {
+                                                onSeasonSelected(season.number)
+                                            } else {
+                                                selectedSeasonNumber = season.number
+                                            }
+                                        },
+                                        border = OutlinedButtonDefaults.border(
+                                            border = Border(
+                                                BorderStroke(
+                                                    width = if (isSelected) 2.dp else 1.dp,
+                                                    color = if (isSelected) LumeAmber else CinemaOutline
+                                                )
+                                            ),
+                                            focusedBorder = Border(BorderStroke(2.5.dp, LumeAmberBright))
                                         ),
-                                        focusedBorder = Border(BorderStroke(2.5.dp, LumeAmberBright))
-                                    ),
-                                    colors = OutlinedButtonDefaults.colors(
-                                        containerColor = if (isSelected) LumeAmber.copy(alpha = 0.18f) else CinemaCardSurface,
-                                        contentColor = if (isSelected) LumeAmber else TextPrimary,
-                                        focusedContainerColor = CinemaCardSurface,
-                                        focusedContentColor = LumeAmberBright
-                                    ),
-                                    modifier = Modifier.testTag("season_tab_${season.number}")
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.details_season_label, season.number),
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
+                                        colors = OutlinedButtonDefaults.colors(
+                                            containerColor = if (isSelected) LumeAmber.copy(alpha = 0.18f) else CinemaCardSurface,
+                                            contentColor = if (isSelected) LumeAmber else TextPrimary,
+                                            focusedContainerColor = CinemaCardSurface,
+                                            focusedContentColor = LumeAmberBright
+                                        ),
+                                        modifier = Modifier.width(tabWidth).testTag("season_tab_${season.number}")
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.details_season_label, season.number),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 2,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
                                 }
                             }
                         }
-
-                        activeSeason?.episodes?.let { episodes ->
+                    }
+                }
+                activeSeason?.let { season ->
+                    item(key = "details_episodes_${item.id}_${season.number}") {
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val metrics = tvDetailsRailMetrics(maxWidth.value, 216f, 3, 12f, 16f)
                             LazyRow(
+                                modifier = Modifier.fillMaxWidth().testTag("details_episode_row"),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                contentPadding = PaddingValues(vertical = 10.dp)
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
                             ) {
-                                items(episodes, key = { it.id }) { episode ->
+                                items(season.episodes, key = { it.id }) { episode ->
                                     TvEpisodeCard(
                                         episode = episode,
                                         fallbackItem = item,
                                         isNextEpisode = episode.id == nextEpisodeId,
+                                        cardWidth = metrics.itemWidth.dp,
                                         onClick = { onPlayEpisode(episode) }
                                     )
                                 }
@@ -687,8 +725,8 @@ fun TvDetailsScreen(
                         )
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            contentPadding = PaddingValues(vertical = 4.dp),
-                            modifier = Modifier.testTag("details_cast_row")
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("details_cast_row")
                         ) {
                             items(item.cast, key = { it.id }) { member ->
                                 TvCastCard(member = member)
@@ -760,6 +798,7 @@ fun TvDetailsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TvTechnicalInfoStrip(
     item: MediaItem,
@@ -792,9 +831,10 @@ private fun TvTechnicalInfoStrip(
             style = MaterialTheme.typography.labelMedium,
             color = TextMuted
         )
-        Row(
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             badges.forEachIndexed { idx, label ->
                 QualityBadge(label = label, highlighted = idx == 0)
@@ -808,19 +848,20 @@ private fun TvEpisodeCard(
     episode: Episode,
     fallbackItem: MediaItem,
     isNextEpisode: Boolean,
+    cardWidth: Dp,
     onClick: () -> Unit
 ) {
     Card(
         onClick = onClick,
         shape = CardDefaults.shape(RoundedCornerShape(12.dp)),
-        scale = CardDefaults.scale(focusedScale = 1.04f),
+        scale = CardDefaults.scale(focusedScale = 1.025f),
         border = CardDefaults.border(
             border = Border(BorderStroke(1.dp, CinemaOutline), shape = RoundedCornerShape(12.dp)),
             focusedBorder = Border(BorderStroke(2.5.dp, LumeAmber), shape = RoundedCornerShape(12.dp))
         ),
         colors = CardDefaults.colors(containerColor = CinemaCardSurface),
         modifier = Modifier
-            .width(292.dp)
+            .width(cardWidth)
             .testTag("episode_card_${episode.id}")
     ) {
         Column {
@@ -971,14 +1012,14 @@ private fun TvRelatedContentRail(
         )
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(vertical = 6.dp),
-            modifier = Modifier.testTag(rowTag)
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().testTag(rowTag)
         ) {
             items(items, key = { it.id }) { related ->
                 Card(
                     onClick = { onOpenItem(related) },
                     shape = CardDefaults.shape(RoundedCornerShape(12.dp)),
-                    scale = CardDefaults.scale(focusedScale = 1.05f),
+                    scale = CardDefaults.scale(focusedScale = 1.03f),
                     border = CardDefaults.border(
                         border = Border(BorderStroke(1.dp, CinemaOutline), shape = RoundedCornerShape(12.dp)),
                         focusedBorder = Border(BorderStroke(2.5.dp, LumeAmber), shape = RoundedCornerShape(12.dp))

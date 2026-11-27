@@ -16,8 +16,8 @@ android {
     applicationId = "com.cinelume.iptv"
     minSdk = 24
     targetSdk = 36
-    versionCode = 5
-    versionName = "1.0.0-stage7-native-tmdb"
+    versionCode = 6
+    versionName = "1.0.0-stage7-tv-layout"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
