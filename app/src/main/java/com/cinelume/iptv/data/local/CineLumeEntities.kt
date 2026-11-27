@@ -87,7 +87,8 @@ data class CachedMediaEntity(
     val variantsJson: String,
     val seasonsJson: String,
     val xtreamSeriesId: String? = null,
-    val rating: String? = null
+    val rating: String? = null,
+    val providerCategoriesJson: String? = null
 )
 
 @Entity(
@@ -268,7 +269,8 @@ fun MediaItem.toCachedEntity(sourceId: String, sortOrder: Int): CachedMediaEntit
     variantsJson = encodeVariants(variants),
     seasonsJson = encodeSeasons(seasons),
     xtreamSeriesId = xtreamSeriesId,
-    rating = rating
+    rating = rating,
+    providerCategoriesJson = JSONArray(providerCategories).toString()
 )
 
 fun CachedMediaEntity.toDomain(
@@ -312,6 +314,7 @@ fun CachedMediaEntity.toDomain(
         durationMinutes = durationMinutes,
         maturityRating = maturityRating,
         genres = decodeStrings(genresJson),
+        providerCategories = providerCategoriesJson?.let(::decodeStrings) ?: decodeStrings(genresJson),
         mediaType = type,
         posterRes = posterRes,
         backdropRes = backdropRes,

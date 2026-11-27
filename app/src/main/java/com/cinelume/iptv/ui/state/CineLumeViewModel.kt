@@ -42,6 +42,13 @@ import com.cinelume.iptv.domain.model.TmdbSettings
 import com.cinelume.iptv.domain.model.UserProfile
 import com.cinelume.iptv.domain.model.VideoQuality
 import com.cinelume.iptv.domain.model.WatchHistoryEntry
+import com.cinelume.iptv.domain.model.catalogKey
+import com.cinelume.iptv.domain.model.catalogCategoryLabels
+import com.cinelume.iptv.domain.model.categoryDisplayName
+import com.cinelume.iptv.domain.model.matchesCatalogCategory
+import com.cinelume.iptv.domain.model.matchesCatalogType
+import com.cinelume.iptv.domain.model.isAllowedForKids
+import com.cinelume.iptv.domain.model.catalogSearchContains
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -347,16 +354,17 @@ class CineLumeViewModel(
         }
 
         val profileFilteredItems = if (activeProfile.isKids) {
-            mergedItems.filter { item ->
-                item.maturityRating == "L" || item.maturityRating == "10+" || item.maturityRating == "12+"
-            }.ifEmpty { mergedItems }
+            mergedItems.filter { it.isAllowedForKids() }
         } else {
             mergedItems
         }
 
         val availableCategories = computeAvailableCategories(profileFilteredItems, transient.mobileFilter)
-        val activeCategory = transient.selectedCategory?.takeIf { cat ->
-            availableCategories.any { it.equals(cat, ignoreCase = true) }
+        val activeCategory = transient.selectedCategory?.let { cat ->
+            availableCategories.firstOrNull { catalogKey(it) == catalogKey(cat) } ?: cat
+        }
+        val browseItems = profileFilteredItems.filter {
+            it.matchesCatalogType(transient.mobileFilter) && it.matchesCatalogCategory(activeCategory)
         }
 
         val sections = buildVisibleSections(
@@ -371,7 +379,8 @@ class CineLumeViewModel(
         val genreSections = if (activeCategory == null) {
             buildGenreSections(
                 items = profileFilteredItems,
-                mobileFilter = transient.mobileFilter
+                mobileFilter = transient.mobileFilter,
+                excludedIds = sections.filter { it.id in EDITORIAL_SECTIONS }.flatMap { it.items }.mapTo(hashSetOf()) { it.id }
             )
         } else {
             emptyList()
@@ -391,42 +400,27 @@ class CineLumeViewModel(
                 }
             }
 
-        val resolvedHero = transient.heroMediaId?.let { id -> profileFilteredItems.find { it.id == id } }
-            ?: defaultAnchor?.let { anchor -> profileFilteredItems.find { it.id == anchor.itemId } }
-            ?: profileFilteredItems.firstOrNull()
+        val resolvedHero = transient.heroMediaId?.let { id -> browseItems.find { it.id == id } }
+            ?: defaultAnchor?.let { anchor -> browseItems.find { it.id == anchor.itemId } }
+            ?: browseItems.firstOrNull()
 
         val trimmedQuery = transient.searchQuery.trim()
         val epgByChannel = repo.epg.groupBy { it.channelId }
         val nowMs = System.currentTimeMillis()
 
-        val searchResults = if (trimmedQuery.isEmpty()) {
+        val searchResults = if (catalogKey(trimmedQuery).isEmpty()) {
             emptyList()
         } else {
-            profileFilteredItems.asSequence().filter { item ->
-                val matchesFilter = when (transient.mobileFilter) {
-                    MobileCatalogFilter.ALL -> true
-                    MobileCatalogFilter.MOVIES -> item.mediaType == MediaType.MOVIE
-                    MobileCatalogFilter.SERIES -> item.mediaType == MediaType.SERIES
-                    MobileCatalogFilter.LIVE_TV -> item.mediaType == MediaType.LIVE_CHANNEL
-                }
-                val matchesCategory = activeCategory == null ||
-                    item.genres.any { it.equals(activeCategory, ignoreCase = true) }
+            val queryKey = catalogKey(trimmedQuery)
+            browseItems.asSequence().filter { item ->
+                fun hit(value: String?) = catalogSearchContains(value, queryKey)
                 val epgHit = item.epgChannelId?.let { chId ->
-                    epgByChannel[chId]?.any {
-                        it.title.contains(trimmedQuery, ignoreCase = true) ||
-                            it.description.contains(trimmedQuery, ignoreCase = true)
-                    }
+                    epgByChannel[chId]?.any { hit(it.title) || hit(it.description) }
                 } == true
-                matchesFilter && matchesCategory && (
-                    item.title.contains(trimmedQuery, ignoreCase = true) ||
-                        item.cinemaTitle.contains(trimmedQuery, ignoreCase = true) ||
-                        (item.originalTitle?.contains(trimmedQuery, ignoreCase = true) == true) ||
-                        item.synopsis.contains(trimmedQuery, ignoreCase = true) ||
-                        item.genres.any { it.contains(trimmedQuery, ignoreCase = true) } ||
-                        (item.currentProgram?.contains(trimmedQuery, ignoreCase = true) == true) ||
-                        epgHit
-                    )
-            }.take(120).toList()
+                hit(item.title) || hit(item.cinemaTitle) || hit(item.originalTitle) ||
+                    hit(item.synopsis) || item.genres.any { hit(it) } ||
+                    item.providerCategories.any { hit(it) } || hit(item.currentProgram) || epgHit
+            }.distinctBy { it.id }.toList()
         }
 
         val epgRows = profileFilteredItems
@@ -782,6 +776,7 @@ class CineLumeViewModel(
                 it.copy(
                     lastFocusAnchor = null,
                     heroMediaId = null,
+                    selectedCategory = null,
                     sectionPageLimits = emptyMap(),
                     backStack = listOf(CineLumeDestination.Home),
                     focusRestoreToken = it.focusRestoreToken + 1
@@ -1104,7 +1099,7 @@ class CineLumeViewModel(
 
     fun onMobileFilterSelected(filter: MobileCatalogFilter) {
         transientState.update {
-            it.copy(mobileFilter = filter, sectionPageLimits = emptyMap())
+            it.copy(mobileFilter = filter, selectedCategory = null, heroMediaId = null, lastFocusAnchor = null, sectionPageLimits = emptyMap())
         }
     }
 
@@ -1115,7 +1110,7 @@ class CineLumeViewModel(
             } else {
                 category
             }
-            state.copy(selectedCategory = next, sectionPageLimits = emptyMap())
+            state.copy(selectedCategory = next, heroMediaId = null, lastFocusAnchor = null, sectionPageLimits = emptyMap())
         }
     }
 
@@ -1270,25 +1265,7 @@ class CineLumeViewModel(
             items: List<MediaItem>,
             mobileFilter: MobileCatalogFilter
         ): List<String> {
-            val filtered = when (mobileFilter) {
-                MobileCatalogFilter.ALL -> items
-                MobileCatalogFilter.MOVIES -> items.filter { it.mediaType == MediaType.MOVIE }
-                MobileCatalogFilter.SERIES -> items.filter { it.mediaType == MediaType.SERIES }
-                MobileCatalogFilter.LIVE_TV -> items.filter { it.mediaType == MediaType.LIVE_CHANNEL }
-            }
-            val counts = linkedMapOf<String, Int>()
-            filtered.forEach { item ->
-                item.genres.forEach { genre ->
-                    val trimmed = genre.trim()
-                    if (trimmed.isNotEmpty()) {
-                        counts[trimmed] = (counts[trimmed] ?: 0) + 1
-                    }
-                }
-            }
-            return counts.entries
-                .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
-                .map { it.key }
-                .take(24)
+            return catalogCategoryLabels(items, mobileFilter)
         }
 
         internal fun buildVisibleSections(
@@ -1299,16 +1276,8 @@ class CineLumeViewModel(
             sectionLimits: Map<CatalogSectionId, Int> = emptyMap(),
             history: List<WatchHistoryEntry> = emptyList()
         ): List<CatalogSection> {
-            val filteredItems = items.filter { item ->
-                val matchesType = when (mobileFilter) {
-                    MobileCatalogFilter.ALL -> true
-                    MobileCatalogFilter.MOVIES -> item.mediaType == MediaType.MOVIE
-                    MobileCatalogFilter.SERIES -> item.mediaType == MediaType.SERIES
-                    MobileCatalogFilter.LIVE_TV -> item.mediaType == MediaType.LIVE_CHANNEL
-                }
-                val matchesCategory = selectedCategory == null ||
-                    item.genres.any { it.equals(selectedCategory, ignoreCase = true) }
-                matchesType && matchesCategory
+            val filteredItems = items.filter {
+                it.matchesCatalogType(mobileFilter) && it.matchesCatalogCategory(selectedCategory)
             }.distinctBy { it.id }
 
             val vodItems = filteredItems.filter { it.mediaType != MediaType.LIVE_CHANNEL }
@@ -1330,9 +1299,9 @@ class CineLumeViewModel(
                 )
                 .distinctBy { it.id }
 
+            val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
             val newReleases = vodItems
-                .filter { it.year >= 2022 || !it.releaseDateIso.isNullOrBlank() }
-                .ifEmpty { vodItems }
+                .filter { it.year in (currentYear - 1)..currentYear }
                 .sortedWith(
                     compareByDescending<MediaItem> { it.releaseDateIso.orEmpty() }
                         .thenByDescending { it.year }
@@ -1345,13 +1314,19 @@ class CineLumeViewModel(
                 history = history
             )
 
-            return preferences.sections
-                .filter { it.isVisible }
+            val editorialIds = mutableSetOf<String>()
+            val editorialSections = EDITORIAL_SECTIONS
+            // A selected category must remain browsable even when its Home rail is hidden.
+            val visiblePrefs = if (selectedCategory != null) {
+                listOf(CatalogSectionId.MOVIES, CatalogSectionId.SERIES, CatalogSectionId.LIVE_TV)
+                    .map { SectionPreference(it, true) }
+            } else preferences.sections.filter { it.isVisible }
+            return visiblePrefs
                 .mapNotNull { sectionPref ->
                     val sectionItems = when (sectionPref.id) {
                         CatalogSectionId.CONTINUE_WATCHING ->
                             filteredItems
-                                .filter { it.hasContinueWatchingProgress }
+                                .filter { it.mediaType != MediaType.LIVE_CHANNEL && it.hasContinueWatchingProgress }
                                 .sortedByDescending { it.lastWatchedTimestampMs }
                         CatalogSectionId.MY_LIST ->
                             filteredItems.filter { it.isInMyList }
@@ -1374,28 +1349,37 @@ class CineLumeViewModel(
                                 .filter { it.mediaType == MediaType.LIVE_CHANNEL }
                                 .sortedBy { it.channelNumber ?: Int.MAX_VALUE }
                     }.distinctBy { it.id }
-                    if (sectionItems.isEmpty()) {
+                    val pageLimit = sectionLimits[sectionPref.id] ?: DEFAULT_RAIL_PAGE_SIZE
+                    val uniqueItems = if (sectionPref.id in editorialSections) {
+                        sectionItems.filterNot { it.id in editorialIds }
+                    } else sectionItems
+                    if (uniqueItems.isEmpty()) {
                         null
                     } else {
-                        val pageLimit = sectionLimits[sectionPref.id] ?: DEFAULT_RAIL_PAGE_SIZE
+                        val page = uniqueItems.take(pageLimit)
+                        if (sectionPref.id in editorialSections) editorialIds.addAll(page.map { it.id })
                         CatalogSection(
                             id = sectionPref.id,
                             titleRes = sectionPref.id.titleRes,
-                            items = if (sectionItems.size > pageLimit) sectionItems.take(pageLimit) else sectionItems,
+                            items = page,
                             isWideLayout = sectionPref.id.isWideLayout,
-                            totalCount = sectionItems.size
+                            totalCount = uniqueItems.size
                         )
                     }
                 }
         }
 
+        private val EDITORIAL_SECTIONS = setOf(CatalogSectionId.TRENDING_MOVIES, CatalogSectionId.FEATURED_SERIES,
+            CatalogSectionId.NEW_RELEASES, CatalogSectionId.RECOMMENDED_FOR_YOU, CatalogSectionId.RECENTLY_ADDED)
+
         internal fun buildGenreSections(
             items: List<MediaItem>,
-            mobileFilter: MobileCatalogFilter
+            mobileFilter: MobileCatalogFilter,
+            excludedIds: Set<String> = emptySet()
         ): List<GenreCatalogSection> {
             if (mobileFilter == MobileCatalogFilter.LIVE_TV) return emptyList()
             val vod = items.filter { item ->
-                item.mediaType != MediaType.LIVE_CHANNEL && when (mobileFilter) {
+                item.id !in excludedIds && item.mediaType != MediaType.LIVE_CHANNEL && when (mobileFilter) {
                     MobileCatalogFilter.ALL -> true
                     MobileCatalogFilter.MOVIES -> item.mediaType == MediaType.MOVIE
                     MobileCatalogFilter.SERIES -> item.mediaType == MediaType.SERIES
@@ -1405,26 +1389,32 @@ class CineLumeViewModel(
             if (vod.isEmpty()) return emptyList()
 
             val byGenre = linkedMapOf<String, MutableList<MediaItem>>()
+            val genreLabels = linkedMapOf<String, String>()
             vod.forEach { item ->
                 item.genres.forEach { rawGenre ->
                     val genre = rawGenre.trim()
                     if (genre.isNotEmpty()) {
-                        byGenre.getOrPut(genre) { mutableListOf() }.add(item)
+                        val key = catalogKey(genre)
+                        genreLabels.putIfAbsent(key, categoryDisplayName(genre))
+                        byGenre.getOrPut(key) { mutableListOf() }.add(item)
                     }
                 }
             }
+            val shown = mutableSetOf<String>()
             return byGenre.entries
+                .sortedByDescending { it.value.size }
                 .asSequence()
                 .map { (genre, list) ->
-                    val deduped = list.distinctBy { it.id }
+                    val deduped = list.distinctBy { it.id }.filterNot { it.id in shown }
                         .sortedWith(
                             compareByDescending<MediaItem> { it.voteAverage ?: 0.0 }
                                 .thenByDescending { it.year }
                         )
-                    GenreCatalogSection(genre = genre, items = deduped, totalCount = deduped.size)
+                    val page = deduped.take(DEFAULT_RAIL_PAGE_SIZE)
+                    shown.addAll(page.map { it.id })
+                    GenreCatalogSection(genre = genreLabels.getValue(genre), items = page, totalCount = deduped.size)
                 }
                 .filter { it.items.isNotEmpty() }
-                .sortedByDescending { it.items.size }
                 .take(4)
                 .toList()
         }

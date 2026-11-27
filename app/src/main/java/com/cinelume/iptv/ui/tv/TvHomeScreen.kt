@@ -89,6 +89,7 @@ import com.cinelume.iptv.domain.model.SourceType
 import com.cinelume.iptv.domain.model.SyncBannerState
 import com.cinelume.iptv.player.HeroPreviewUiSnapshot
 import com.cinelume.iptv.player.HeroPreviewVideoSurface
+import com.cinelume.iptv.ui.components.CatalogCategoryDialog
 import com.cinelume.iptv.ui.components.CineLumeArtworkSurface
 import com.cinelume.iptv.ui.components.CineLumeBrandMark
 import com.cinelume.iptv.ui.components.CineLumeTitleLogoOrText
@@ -138,10 +139,14 @@ fun TvHomeScreen(
     onLoadMoreInSection: (CatalogSectionId) -> Unit = {}
 ) {
     val context = LocalContext.current
+    var showCategoryBrowser by remember { mutableStateOf(false) }
+    if (showCategoryBrowser) {
+        CatalogCategoryDialog(uiState.availableCategories, true, onSelectCategory) { showCategoryBrowser = false }
+    }
     val cardFocusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
     val isDemoSource = uiState.activeSource == null || uiState.activeSource.type == SourceType.DEMO
     var showCategoryStripOnDemo by remember { mutableStateOf(false) }
-    val showCategoryRow = uiState.availableCategories.size > 1 &&
+    val showCategoryRow = uiState.availableCategories.isNotEmpty() &&
         (!isDemoSource || uiState.selectedCategory != null || showCategoryStripOnDemo)
 
     LaunchedEffect(
@@ -214,7 +219,7 @@ fun TvHomeScreen(
                         activeProfileName = uiState.activeProfile.name,
                         syncBanner = uiState.syncBanner,
                         postersOnlyMode = uiState.postersOnlyMode,
-                        showCategoryToggle = uiState.availableCategories.size > 1 && isDemoSource,
+                        showCategoryToggle = uiState.availableCategories.isNotEmpty() && isDemoSource,
                         onToggleCategories = { showCategoryStripOnDemo = !showCategoryStripOnDemo },
                         onPlay = {
                             val anchor = uiState.lastFocusAnchor
@@ -288,6 +293,9 @@ fun TvHomeScreen(
                                     testTag = "category_chip_all",
                                     onClick = { onSelectCategory(null) }
                                 )
+                            }
+                            item(key = "cat_browser") {
+                                TvCategoryChip("Todas as categorias", false, "category_browser_button") { showCategoryBrowser = true }
                             }
                             items(uiState.availableCategories, key = { it }) { category ->
                                 val selected = uiState.selectedCategory.equals(category, ignoreCase = true)

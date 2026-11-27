@@ -64,6 +64,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -95,6 +98,7 @@ import com.cinelume.iptv.domain.model.SourceType
 import com.cinelume.iptv.domain.model.SyncBannerState
 import com.cinelume.iptv.player.HeroPreviewUiSnapshot
 import com.cinelume.iptv.player.HeroPreviewVideoSurface
+import com.cinelume.iptv.ui.components.CatalogCategoryDialog
 import com.cinelume.iptv.ui.components.CineLumeArtworkSurface
 import com.cinelume.iptv.ui.components.CineLumeBrandMark
 import com.cinelume.iptv.ui.components.CineLumeTitleLogoOrText
@@ -139,9 +143,13 @@ fun MobileHomeScreen(
     onLoadMoreInSection: (CatalogSectionId) -> Unit = {}
 ) {
     val context = LocalContext.current
+    var showCategoryBrowser by remember { mutableStateOf(false) }
+    if (showCategoryBrowser) {
+        CatalogCategoryDialog(uiState.availableCategories, false, onSelectCategory) { showCategoryBrowser = false }
+    }
     val cardFocusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
     val isDemoSource = uiState.activeSource == null || uiState.activeSource.type == SourceType.DEMO
-    val showCategoryStrip = uiState.availableCategories.size > 1 && (!isDemoSource || uiState.selectedCategory != null)
+    val showCategoryStrip = uiState.availableCategories.isNotEmpty() && (!isDemoSource || uiState.selectedCategory != null)
 
     LaunchedEffect(
         uiState.heroItem?.id,
@@ -542,6 +550,12 @@ fun MobileHomeScreen(
                                             .minimumInteractiveComponentSize()
                                             .testTag("category_chip_all")
                                     )
+                                }
+                                item(key = "cat_browser") {
+                                    FilterChip(selected = false, onClick = { showCategoryBrowser = true },
+                                        label = { Text("Todas as categorias") },
+                                        modifier = Modifier.testTag("category_browser_button"),
+                                        colors = FilterChipDefaults.filterChipColors(containerColor = CinemaSurfaceElevated, labelColor = TextSecondary))
                                 }
                                 items(uiState.availableCategories, key = { it }) { category ->
                                     val selected = uiState.selectedCategory.equals(category, ignoreCase = true)

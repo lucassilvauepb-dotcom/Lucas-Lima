@@ -20,7 +20,7 @@ import java.util.concurrent.Executors
         TmdbMetadataEntity::class,
         TmdbSeasonEpisodesEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class CineLumeDatabase : RoomDatabase() {
@@ -120,7 +120,13 @@ abstract class CineLumeDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cached_media ADD COLUMN providerCategoriesJson TEXT")
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
 
         fun getInstance(context: Context): CineLumeDatabase {
             return instance ?: synchronized(this) {

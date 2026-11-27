@@ -271,7 +271,7 @@ object CatalogGrouper {
                 backdropUrl = backdrop,
                 artPalette = paletteFor(cleanTitle),
                 variants = variants,
-                isRecentlyAdded = idx < 10,
+                isRecentlyAdded = hasMovieAddedTimestamps && grouped.any { it.addedTimestampMs > 0L } && idx < 10,
                 rating = rating
             )
         }
@@ -348,7 +348,7 @@ object CatalogGrouper {
                 backdropUrl = backdrop,
                 artPalette = paletteFor(cleanTitle),
                 seasons = seasons,
-                isRecentlyAdded = idx < 8,
+                isRecentlyAdded = false,
                 rating = primary.rating
             )
         }
@@ -359,7 +359,7 @@ object CatalogGrouper {
             xtreamSeriesHeaders
         }
 
-        val xtreamSeries = sortedXtreamSeries.mapIndexed { idx, header ->
+        val xtreamSeries = sortedXtreamSeries.map { header ->
             val cleanTitle = extractMovieBaseTitle(header.title)
             val normalizedCat = normalizeCategory(header.categoryName, fallback = "Séries")
             val genres = (header.genres.map { normalizeCategory(it, fallback = normalizedCat) } + normalizedCat)
@@ -386,12 +386,13 @@ object CatalogGrouper {
                 durationMinutes = seriesDuration,
                 maturityRating = header.maturityRating?.trim().orEmpty(),
                 genres = genres,
+                providerCategories = listOf(normalizedCat),
                 mediaType = MediaType.SERIES,
                 posterUrl = header.posterUrl,
                 backdropUrl = header.backdropUrl ?: header.posterUrl,
                 artPalette = paletteFor(cleanTitle),
                 seasons = header.seasons,
-                isRecentlyAdded = idx < 8,
+                isRecentlyAdded = false,
                 xtreamSeriesId = header.seriesId,
                 rating = header.rating
             )

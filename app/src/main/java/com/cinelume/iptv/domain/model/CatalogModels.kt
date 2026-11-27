@@ -305,7 +305,9 @@ data class MediaItem(
     val trailers: List<TmdbTrailer> = emptyList(),
     val recommendedTmdbIds: List<Int> = emptyList(),
     val similarTmdbIds: List<Int> = emptyList(),
-    val isTmdbEnriched: Boolean = false
+    val isTmdbEnriched: Boolean = false,
+    // Source taxonomy is independent of cinematic metadata.
+    val providerCategories: List<String> = genres
 ) {
     val cinemaTitle: String
         get() = localizedTitle?.takeIf { it.isNotBlank() } ?: title
